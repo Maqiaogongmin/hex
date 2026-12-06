@@ -83,8 +83,7 @@ final class KeyboardKeyPlaneView: UIView {
     /// The key area, and while you type the strip's lower half (`takesStripTouch(at:)`):
     /// this view lies over the strip, so it gets those touches before the suggestions.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        // The Chinese candidate bar lies in the strip: let its buttons take those touches.
-        if engine.isChineseComposing, engine.layout.stripFrame.contains(point) { return false }
+        if engine.isChineseComposing, !engine.isSelectionActive, point.y < engine.layout.metrics.stripArea { return false }
         return engine.layout.touchAreaFrame.contains(point) || engine.takesStripTouch(at: point)
             || (engine.startsTwoThumbSelection && engine.layout.stripFrame.contains(point))
     }

@@ -1,7 +1,54 @@
 import UIKit
 
 @MainActor
-final class ChineseCandidateBarView: UIView {
+final class CandidateScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        canCancelContentTouches = true
+        delaysContentTouches = false
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        true
+    }
+}
+
+@MainActor
+private final class CandidateButton: UIButton {
+    var horizontalPadding: CGFloat = 8
+
+    override var intrinsicContentSize: CGSize {
+        let base = super.intrinsicContentSize
+        return CGSize(width: base.width + horizontalPadding * 2, height: max(32, base.height))
+    }
+}
+
+@MainActor
+private final class CandidateActionButton: UIButton {
+    var hitOutsets = UIEdgeInsets(top: 6, left: 6, bottom: 6, right: 2)
+
+    override var isHighlighted: Bool {
+        didSet {
+            alpha = isHighlighted ? 0.45 : 1
+        }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let expanded = bounds.inset(by: UIEdgeInsets(
+            top: -hitOutsets.top,
+            left: -hitOutsets.left,
+            bottom: -hitOutsets.bottom,
+            right: -hitOutsets.right
+        ))
+        return expanded.contains(point)
+    }
+}
+
+@MainActor
+final class ChineseCandidateBarView: UIView, UIScrollViewDelegate, UIGestureRecognizerDelegate {
     var palette = FullKeyboardPalette(isDark: false) {
         didSet {
             if palette != oldValue {
@@ -35,35 +82,50 @@ final class ChineseCandidateBarView: UIView {
         }
     }
 
-    static let expandButtonWidth: CGFloat = 38
+    static let expandButtonWidth: CGFloat = 42
 
     var onSelect: ((Int) -> Void)?
     var onSelectEmoji: ((String) -> Void)?
     var onPickPinyin: ((String) -> Void)?
     var onToggleExpand: (() -> Void)?
+    var onSetExpanded: ((Bool) -> Void)?
+    var onLoadMore: (() -> Void)?
 
     private enum CandidateItem {
         case rime(Int)
         case emoji(String)
     }
 
-    private let optionsScroll = UIScrollView()
+    let optionsScroll = CandidateScrollView()
     private let optionsStack = UIStackView()
     private let preeditLabel = UILabel()
     private let optionsDivider = UIView()
     private let rowDivider = UIView()
-    private let scrollView = UIScrollView()
-    private let stack = UIStackView()
-    private let expandButton = UIButton(type: .custom)
+    let scrollView = CandidateScrollView()
+    private let candidatesContainer = UIView()
+    private let expandButton = CandidateActionButton(type: .custom)
     private let pinyinOptionsView = ChinesePinyinOptionsView()
+    private lazy var verticalPan = UIPanGestureRecognizer(target: self, action: #selector(handleVerticalPan(_:)))
 
-    private var candidateButtons: [UIButton] = []
+    private var candidateButtons: [CandidateButton] = []
+    private var activeCandidateCount = 0
     private var candidateItems: [CandidateItem] = []
-    private var optionButtons: [UIButton] = []
+    private var candidateTitles: [String] = []
+    private var optionButtons: [CandidateButton] = []
+    private var activeOptionCount = 0
     private var pinyinOptions: [String] = []
     private var preedit = ""
     private var hasCandidates = false
     private var showingOptions = false
+    private var candidateLayoutDirty = true
+    private var pendingScrollReset = false
+    private var lastCandidateHeight: CGFloat = 0
+    private var didTriggerVerticalPan = false
+    private var verticalPanLockedOut = false
+
+    private static let candidateFont = UIFont.systemFont(ofSize: 18.5, weight: .regular)
+    private static let optionRegularFont = UIFont.systemFont(ofSize: 15, weight: .regular)
+    private static let optionSelectedFont = UIFont.systemFont(ofSize: 15, weight: .medium)
 
     private var lineY: CGFloat { textCenterY ?? bounds.midY }
     private var dividerY: CGFloat { max(24, lineY - 20) }
@@ -74,7 +136,7 @@ final class ChineseCandidateBarView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        backgroundColor = .clear
+        backgroundColor = .keyboardTouchFill
         clipsToBounds = true
 
         rowDivider.isUserInteractionEnabled = false
@@ -108,8 +170,8 @@ final class ChineseCandidateBarView: UIView {
         preeditLabel.isUserInteractionEnabled = true
         preeditLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(preeditTapped)))
         preeditLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
         preeditLabel.accessibilityIdentifier = "chinese-preedit"
+
         optionsDivider.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             optionsDivider.widthAnchor.constraint(equalToConstant: 1),
@@ -118,25 +180,14 @@ final class ChineseCandidateBarView: UIView {
 
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.alwaysBounceHorizontal = true
+        scrollView.delegate = self
         if #available(iOS 26.0, *) {
             scrollView.topEdgeEffect.isHidden = true
             scrollView.bottomEdgeEffect.isHidden = true
             scrollView.leftEdgeEffect.isHidden = true
             scrollView.rightEdgeEffect.isHidden = true
         }
-
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = 8
-        scrollView.addSubview(stack)
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.trailingAnchor),
-            stack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
-            stack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
-            stack.heightAnchor.constraint(equalTo: scrollView.frameLayoutGuide.heightAnchor),
-        ])
+        scrollView.addSubview(candidatesContainer)
 
         expandButton.accessibilityIdentifier = "chinese-expand-candidates"
         expandButton.addTarget(self, action: #selector(expandTapped), for: .touchUpInside)
@@ -149,6 +200,10 @@ final class ChineseCandidateBarView: UIView {
         }
         pinyinOptionsView.onClose = { [weak self] in self?.setOptionsOpen(false) }
         pinyinOptionsView.isHidden = true
+
+        verticalPan.cancelsTouchesInView = false
+        verticalPan.delegate = self
+        addGestureRecognizer(verticalPan)
 
         applyPalette()
     }
@@ -175,7 +230,10 @@ final class ChineseCandidateBarView: UIView {
         rowDivider.frame = CGRect(x: 0, y: dividerY, width: bounds.width, height: 1 / max(1, traitCollection.displayScale))
         optionsScroll.isHidden = showingOptions
         scrollView.isHidden = showingOptions || (!compact && isExpanded)
-        for button in optionButtons { button.isHidden = compact }
+        for index in 0..<activeOptionCount {
+            optionButtons[index].isHidden = compact
+            optionButtons[index].accessibilityIdentifier = compact ? nil : "chinese-pinyin-inline-\(index)"
+        }
         optionsDivider.isHidden = compact || pinyinOptions.isEmpty
 
         if compact {
@@ -187,7 +245,14 @@ final class ChineseCandidateBarView: UIView {
         }
 
         if showsExpand {
-            expandButton.frame = CGRect(x: bounds.width - expandWidth, y: line - 20, width: expandWidth, height: 40)
+            let buttonHeight: CGFloat = compact ? min(44, bounds.height) : max(40, bounds.height - dividerY)
+            let buttonY: CGFloat = compact ? max(0, line - buttonHeight / 2) : dividerY
+            expandButton.frame = CGRect(x: bounds.width - expandWidth, y: buttonY, width: expandWidth, height: buttonHeight)
+        }
+
+        let scrollHeight = scrollView.bounds.height
+        if candidateLayoutDirty || abs(scrollHeight - lastCandidateHeight) > 0.5 {
+            layoutCandidates(height: scrollHeight)
         }
 
         optionsStack.layoutIfNeeded()
@@ -213,8 +278,18 @@ final class ChineseCandidateBarView: UIView {
         if showingOptions {
             pinyinOptionsView.reload(options: pinyinOptions, preedit: preedit)
         }
+        candidateLayoutDirty = true
+        pendingScrollReset = true
         setNeedsLayout()
-        scrollView.setContentOffset(.zero, animated: false)
+    }
+
+    func append(candidates more: [String], startingAt startIndex: Int) {
+        guard !more.isEmpty else { return }
+        for (offset, text) in more.enumerated() {
+            appendCandidateItem(title: text, item: .rime(startIndex + offset), accessibilityID: "chinese-candidate-\(startIndex + offset)")
+        }
+        candidateLayoutDirty = true
+        setNeedsLayout()
     }
 
     func togglePinyinOptions() {
@@ -230,23 +305,30 @@ final class ChineseCandidateBarView: UIView {
     }
 
     private func attachRows() {
+        var inserted = false
         if scrollView.superview == nil {
             insertSubview(scrollView, belowSubview: expandButton)
+            inserted = true
         }
         if optionsScroll.superview == nil {
             insertSubview(optionsScroll, belowSubview: expandButton)
-        } else {
-            bringSubviewToFront(optionsScroll)
+            inserted = true
+        }
+        if inserted {
+            bringSubviewToFront(expandButton)
+        }
+        if showingOptions, pinyinOptionsView.superview != nil {
+            bringSubviewToFront(pinyinOptionsView)
         }
     }
 
     private func updateExpandButton() {
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: isExpanded ? "chevron.up" : "chevron.down")
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
-        config.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 6, bottom: 0, trailing: 6)
-        config.baseForegroundColor = palette.textMuted
-        expandButton.configuration = config
+        let image = UIImage(
+            systemName: isExpanded ? "chevron.up" : "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .semibold)
+        )
+        expandButton.setImage(image, for: .normal)
+        expandButton.tintColor = palette.textMuted
         expandButton.accessibilityLabel = String(localized: isExpanded ? "Collapse candidates" : "Expand candidates")
     }
 
@@ -265,78 +347,115 @@ final class ChineseCandidateBarView: UIView {
     }
 
     private func rebuildOptions() {
-        for button in optionButtons {
-            optionsStack.removeArrangedSubview(button)
-            button.removeFromSuperview()
-        }
-        optionButtons.removeAll()
-        for view in optionsStack.arrangedSubviews where view !== preeditLabel && view !== optionsDivider {
-            optionsStack.removeArrangedSubview(view)
-            view.removeFromSuperview()
-        }
         if preeditLabel.superview == nil {
             optionsStack.addArrangedSubview(preeditLabel)
         }
-        guard !pinyinOptions.isEmpty else {
-            optionsDivider.removeFromSuperview()
+        if pinyinOptions.isEmpty {
+            optionsDivider.isHidden = true
+            for index in 0..<optionButtons.count {
+                optionButtons[index].isHidden = true
+                optionButtons[index].accessibilityIdentifier = nil
+            }
+            activeOptionCount = 0
             return
         }
         if optionsDivider.superview == nil {
             optionsStack.addArrangedSubview(optionsDivider)
         }
+        optionsDivider.isHidden = !isTwoLine
+        let visibleCount = min(4, pinyinOptions.count)
+        let highlightColor = palette.stripText.withAlphaComponent(0.42)
         for (index, option) in pinyinOptions.prefix(4).enumerated() {
-            let button = UIButton(type: .custom)
-            var configuration = UIButton.Configuration.plain()
-            configuration.title = option
-            configuration.baseForegroundColor = index == 0 ? palette.stripText : palette.textMuted
-            configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
-            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                var attributes = attributes
-                attributes.font = .systemFont(ofSize: 15, weight: index == 0 ? .medium : .regular)
-                return attributes
+            let button: CandidateButton
+            if index < optionButtons.count {
+                button = optionButtons[index]
+            } else {
+                button = CandidateButton(type: .custom)
+                button.horizontalPadding = 4
+                button.addTarget(self, action: #selector(inlineOptionTapped(_:)), for: .touchUpInside)
+                optionsStack.addArrangedSubview(button)
+                optionButtons.append(button)
             }
-            button.configuration = configuration
-            button.accessibilityIdentifier = "chinese-pinyin-inline-\(index)"
-            button.addTarget(self, action: #selector(inlineOptionTapped(_:)), for: .touchUpInside)
-            optionsStack.addArrangedSubview(button)
-            optionButtons.append(button)
+            button.tag = index
+            button.isHidden = !isTwoLine
+            button.setTitle(option, for: .normal)
+            button.setTitleColor(index == 0 ? palette.stripText : palette.textMuted, for: .normal)
+            button.setTitleColor(highlightColor, for: .highlighted)
+            button.titleLabel?.font = index == 0 ? Self.optionSelectedFont : Self.optionRegularFont
+            button.accessibilityIdentifier = isTwoLine ? "chinese-pinyin-inline-\(index)" : nil
         }
+        for index in visibleCount..<optionButtons.count {
+            optionButtons[index].isHidden = true
+            optionButtons[index].accessibilityIdentifier = nil
+        }
+        activeOptionCount = visibleCount
     }
 
     private func rebuildCandidates(_ candidates: [String], emojiSuggestions: [String]) {
-        for button in candidateButtons {
-            stack.removeArrangedSubview(button)
-            button.removeFromSuperview()
-        }
-        candidateButtons.removeAll()
-        candidateItems.removeAll()
-
-        func appendButton(title: String, item: CandidateItem, accessibilityID: String) {
-            let button = UIButton(type: .custom)
-            var configuration = UIButton.Configuration.plain()
-            configuration.title = title
-            configuration.baseForegroundColor = palette.stripText
-            configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
-            configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-                var attributes = attributes
-                attributes.font = .systemFont(ofSize: 18.5, weight: .regular)
-                return attributes
-            }
-            button.configuration = configuration
-            button.accessibilityIdentifier = accessibilityID
-            button.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
-            stack.addArrangedSubview(button)
-            candidateButtons.append(button)
-            candidateItems.append(item)
-        }
+        activeCandidateCount = 0
+        candidateItems.removeAll(keepingCapacity: true)
+        candidateTitles.removeAll(keepingCapacity: true)
 
         for (index, text) in candidates.enumerated() {
-            appendButton(title: text, item: .rime(index), accessibilityID: "chinese-candidate-\(index)")
+            appendCandidateItem(title: text, item: .rime(index), accessibilityID: "chinese-candidate-\(index)")
             if index == 0 {
                 for (emojiIndex, emoji) in emojiSuggestions.enumerated() {
-                    appendButton(title: emoji, item: .emoji(emoji), accessibilityID: "chinese-emoji-\(emojiIndex)")
+                    appendCandidateItem(title: emoji, item: .emoji(emoji), accessibilityID: "chinese-emoji-\(emojiIndex)")
                 }
             }
+        }
+
+        for index in activeCandidateCount..<candidateButtons.count {
+            candidateButtons[index].isHidden = true
+            candidateButtons[index].accessibilityIdentifier = nil
+        }
+    }
+
+    private func appendCandidateItem(title: String, item: CandidateItem, accessibilityID: String) {
+        let slot = activeCandidateCount
+        let button: CandidateButton
+        if slot < candidateButtons.count {
+            button = candidateButtons[slot]
+        } else {
+            button = CandidateButton(type: .custom)
+            button.horizontalPadding = 8
+            button.titleLabel?.font = Self.candidateFont
+            button.titleLabel?.lineBreakMode = .byTruncatingTail
+            button.contentHorizontalAlignment = .center
+            button.setTitleColor(palette.stripText, for: .normal)
+            button.setTitleColor(palette.stripText.withAlphaComponent(0.42), for: .highlighted)
+            button.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
+            candidatesContainer.addSubview(button)
+            candidateButtons.append(button)
+        }
+        button.tag = slot
+        button.isHidden = false
+        button.setTitle(title, for: .normal)
+        button.accessibilityIdentifier = accessibilityID
+        candidateItems.append(item)
+        candidateTitles.append(title)
+        activeCandidateCount += 1
+    }
+
+    private func layoutCandidates(height: CGFloat) {
+        candidateLayoutDirty = false
+        lastCandidateHeight = height
+        let itemHeight = max(32, height)
+        var x: CGFloat = 0
+        let spacing: CGFloat = 8
+        for index in 0..<activeCandidateCount {
+            let text = candidateTitles[index]
+            let measured = ceil((text as NSString).size(withAttributes: [.font: Self.candidateFont]).width)
+            let width = max(32, measured + 16)
+            candidateButtons[index].frame = CGRect(x: x, y: 0, width: width, height: itemHeight)
+            x += width + spacing
+        }
+        let totalWidth = max(0, x - (activeCandidateCount > 0 ? spacing : 0))
+        candidatesContainer.frame = CGRect(x: 0, y: 0, width: totalWidth, height: itemHeight)
+        scrollView.contentSize = CGSize(width: totalWidth, height: itemHeight)
+        if pendingScrollReset {
+            pendingScrollReset = false
+            scrollView.setContentOffset(CGPoint(x: -scrollView.contentInset.left, y: -scrollView.contentInset.top), animated: false)
         }
     }
 
@@ -344,14 +463,79 @@ final class ChineseCandidateBarView: UIView {
         preeditLabel.textColor = palette.stripText
         rowDivider.backgroundColor = palette.stripDivider.withAlphaComponent(0.55)
         optionsDivider.backgroundColor = palette.stripDivider
-        expandButton.configuration?.baseForegroundColor = palette.textMuted
+        expandButton.tintColor = palette.textMuted
+        let highlightColor = palette.stripText.withAlphaComponent(0.42)
         for button in candidateButtons {
-            button.configuration?.baseForegroundColor = palette.stripText
+            button.setTitleColor(palette.stripText, for: .normal)
+            button.setTitleColor(highlightColor, for: .highlighted)
         }
         for (index, button) in optionButtons.enumerated() {
-            button.configuration?.baseForegroundColor = index == 0 ? palette.stripText : palette.textMuted
+            button.setTitleColor(index == 0 ? palette.stripText : palette.textMuted, for: .normal)
+            button.setTitleColor(highlightColor, for: .highlighted)
         }
         pinyinOptionsView.palette = palette
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        guard scrollView === self.scrollView, scrollView.contentSize.width > scrollView.bounds.width else { return }
+        if scrollView.contentOffset.x + scrollView.bounds.width >= scrollView.contentSize.width - 120 {
+            onLoadMore?()
+        }
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        gestureRecognizer === verticalPan
+    }
+
+    @objc private func handleVerticalPan(_ recognizer: UIPanGestureRecognizer) {
+        guard !showingOptions else { return }
+        switch recognizer.state {
+        case .began:
+            didTriggerVerticalPan = false
+            verticalPanLockedOut = false
+        case .changed:
+            guard !didTriggerVerticalPan, !verticalPanLockedOut else { return }
+            let translation = recognizer.translation(in: self)
+            let absX = abs(translation.x)
+            let absY = abs(translation.y)
+            if absX >= 12, absX > absY * 1.2 {
+                verticalPanLockedOut = true
+                return
+            }
+            guard absY >= 22, absY > absX * 1.5 else { return }
+            if !isExpanded, hasCandidates, translation.y > 0 {
+                didTriggerVerticalPan = true
+                cancelHorizontalScrolls()
+                triggerExpandChange(true)
+            } else if isExpanded, translation.y < 0 {
+                didTriggerVerticalPan = true
+                cancelHorizontalScrolls()
+                triggerExpandChange(false)
+            }
+        default:
+            didTriggerVerticalPan = false
+            verticalPanLockedOut = false
+        }
+    }
+
+    private func cancelHorizontalScrolls() {
+        for scroll in [scrollView, optionsScroll] {
+            if scroll.panGestureRecognizer.isEnabled {
+                scroll.panGestureRecognizer.isEnabled = false
+                scroll.panGestureRecognizer.isEnabled = true
+            }
+        }
+    }
+
+    private func triggerExpandChange(_ expanded: Bool) {
+        if let onSetExpanded {
+            onSetExpanded(expanded)
+        } else if expanded != isExpanded {
+            onToggleExpand?()
+        }
     }
 
     @objc private func preeditTapped() {
@@ -359,7 +543,8 @@ final class ChineseCandidateBarView: UIView {
     }
 
     @objc private func candidateTapped(_ sender: UIButton) {
-        guard let index = candidateButtons.firstIndex(of: sender), candidateItems.indices.contains(index) else { return }
+        let index = sender.tag
+        guard candidateItems.indices.contains(index) else { return }
         switch candidateItems[index] {
         case .rime(let candidateIndex):
             onSelect?(candidateIndex)
@@ -369,7 +554,8 @@ final class ChineseCandidateBarView: UIView {
     }
 
     @objc private func inlineOptionTapped(_ sender: UIButton) {
-        guard let index = optionButtons.firstIndex(of: sender), pinyinOptions.indices.contains(index) else { return }
+        let index = sender.tag
+        guard pinyinOptions.indices.contains(index) else { return }
         onPickPinyin?(pinyinOptions[index])
     }
 
@@ -392,6 +578,7 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
         didSet {
             if showsCollapseButton != oldValue {
                 collapseButton.isHidden = !showsCollapseButton
+                collapseBackdrop.isHidden = !showsCollapseButton
                 lastLayoutKey = nil
                 setNeedsLayout()
             }
@@ -420,18 +607,24 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
     var onCollapse: (() -> Void)?
     var onLoadMore: (() -> Void)?
 
-    private let scrollView = UIScrollView()
-    private let collapseButton = UIButton(type: .custom)
+    let scrollView = CandidateScrollView()
+    private let collapseBackdrop = UIView()
+    private let collapseButton = CandidateActionButton(type: .custom)
     private var buttons: [UIButton] = []
+    private var activeButtonCount = 0
     private var separators: [UIView] = []
     private var candidates: [String] = []
+    private var didTriggerCollapsePan = false
     private struct LayoutKey: Equatable {
         let width: CGFloat
         let showsCollapse: Bool
         let leading: CGFloat
         let trailing: CGFloat
+        let count: Int
     }
     private var lastLayoutKey: LayoutKey?
+
+    private static let candidateFont = UIFont.systemFont(ofSize: 19, weight: .regular)
 
     private let rowHeight: CGFloat = 44
     private var collapseWidth: CGFloat { ChineseCandidateBarView.expandButtonWidth }
@@ -441,7 +634,7 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        backgroundColor = .clear
+        backgroundColor = .keyboardTouchFill
         clipsToBounds = true
 
         scrollView.showsVerticalScrollIndicator = true
@@ -456,13 +649,23 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
         }
         addSubview(scrollView)
 
-        var config = UIButton.Configuration.plain()
-        config.image = UIImage(systemName: "chevron.up")
-        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        collapseButton.configuration = config
+        collapseBackdrop.isUserInteractionEnabled = false
+        collapseBackdrop.layer.cornerRadius = 10
+        collapseBackdrop.layer.cornerCurve = .continuous
+        collapseBackdrop.alpha = 0
+        addSubview(collapseBackdrop)
+
+        let chevron = UIImage(
+            systemName: "chevron.up",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        collapseButton.setImage(chevron, for: .normal)
         collapseButton.accessibilityIdentifier = "chinese-collapse-candidates"
         collapseButton.accessibilityLabel = String(localized: "Collapse candidates")
         collapseButton.addTarget(self, action: #selector(collapseTapped), for: .touchUpInside)
+        let collapsePan = UIPanGestureRecognizer(target: self, action: #selector(handleCollapsePan(_:)))
+        collapsePan.cancelsTouchesInView = false
+        collapseButton.addGestureRecognizer(collapsePan)
         addSubview(collapseButton)
 
         applyPalette()
@@ -478,6 +681,7 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
         setNeedsLayout()
         if resetScroll {
             scrollView.setContentOffset(.zero, animated: false)
+            collapseBackdrop.alpha = 0
         }
     }
 
@@ -485,12 +689,10 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
         guard !more.isEmpty else { return }
         let start = candidates.count
         candidates.append(contentsOf: more)
-        let font = UIFont.systemFont(ofSize: 19, weight: .regular)
         for (offset, text) in more.enumerated() {
-            let button = makeCandidateButton(index: start + offset, text: text, font: font)
-            scrollView.addSubview(button)
-            buttons.append(button)
+            configureButton(at: start + offset, text: text)
         }
+        activeButtonCount = candidates.count
         lastLayoutKey = nil
         setNeedsLayout()
     }
@@ -498,70 +700,76 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         scrollView.frame = bounds
-        collapseButton.frame = CGRect(
+        let collapseFrame = CGRect(
             x: max(0, bounds.width - topRowReservedTrailing - collapseWidth),
             y: 0,
             width: collapseWidth,
             height: rowHeight
         )
+        collapseButton.frame = collapseFrame
+        collapseBackdrop.frame = collapseFrame.insetBy(dx: 3, dy: 5)
         guard bounds.width > 0 else { return }
         let key = LayoutKey(
             width: bounds.width,
             showsCollapse: showsCollapseButton,
             leading: topRowReservedLeading,
-            trailing: topRowReservedTrailing
+            trailing: topRowReservedTrailing,
+            count: activeButtonCount
         )
-        if lastLayoutKey != key || (!buttons.isEmpty && buttons[0].frame.isEmpty) {
+        if lastLayoutKey != key || (activeButtonCount > 0 && buttons[0].frame.isEmpty) {
             lastLayoutKey = key
             layoutGrid()
         }
     }
 
     private func rebuildButtons() {
-        for button in buttons { button.removeFromSuperview() }
-        buttons.removeAll()
-        for separator in separators { separator.removeFromSuperview() }
-        separators.removeAll()
-
-        let font = UIFont.systemFont(ofSize: 19, weight: .regular)
         for (index, text) in candidates.enumerated() {
-            let button = makeCandidateButton(index: index, text: text, font: font)
+            configureButton(at: index, text: text)
+        }
+        for index in candidates.count..<buttons.count {
+            buttons[index].isHidden = true
+            buttons[index].accessibilityIdentifier = nil
+        }
+        activeButtonCount = candidates.count
+    }
+
+    private func configureButton(at index: Int, text: String) {
+        let button: UIButton
+        if index < buttons.count {
+            button = buttons[index]
+        } else {
+            button = UIButton(type: .custom)
+            button.titleLabel?.font = Self.candidateFont
+            button.titleLabel?.lineBreakMode = .byTruncatingTail
+            button.contentHorizontalAlignment = .center
+            button.setTitleColor(palette.stripText, for: .normal)
+            button.setTitleColor(palette.stripText.withAlphaComponent(0.42), for: .highlighted)
+            button.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
             scrollView.addSubview(button)
             buttons.append(button)
         }
-    }
-
-    private func makeCandidateButton(index: Int, text: String, font: UIFont) -> UIButton {
-        let button = UIButton(type: .custom)
-        button.setTitle(text, for: .normal)
-        button.setTitleColor(palette.stripText, for: .normal)
-        button.titleLabel?.font = font
-        button.titleLabel?.lineBreakMode = .byTruncatingTail
-        button.contentHorizontalAlignment = .center
-        button.accessibilityIdentifier = "chinese-grid-candidate-\(index)"
+        button.isHidden = false
         button.tag = index
-        button.addTarget(self, action: #selector(candidateTapped(_:)), for: .touchUpInside)
-        return button
+        button.setTitle(text, for: .normal)
+        button.accessibilityIdentifier = "chinese-grid-candidate-\(index)"
     }
 
     private func layoutGrid() {
-        for separator in separators { separator.removeFromSuperview() }
-        separators.removeAll()
-        guard !buttons.isEmpty else {
+        guard activeButtonCount > 0 else {
+            for separator in separators { separator.isHidden = true }
             scrollView.contentSize = .zero
             return
         }
 
         let hairline = 1 / max(1, traitCollection.displayScale)
-        let font = UIFont.systemFont(ofSize: 19, weight: .regular)
         let widths = candidates.map { text -> CGFloat in
-            let measured = ceil((text as NSString).size(withAttributes: [.font: font]).width)
+            let measured = ceil((text as NSString).size(withAttributes: [.font: Self.candidateFont]).width)
             return max(34, measured + 12)
         }
 
         var rowIndex = 0
         var i = 0
-        while i < buttons.count {
+        while i < activeButtonCount {
             let leadingReserve = rowIndex == 0 ? max(sideInset, topRowReservedLeading) : sideInset
             let trailingReserve = rowIndex == 0
                 ? (showsCollapseButton ? topRowReservedTrailing + collapseWidth : max(sideInset, topRowReservedTrailing))
@@ -569,7 +777,7 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
             let available = max(44, bounds.width - leadingReserve - trailingReserve)
             var rowEnd = i
             var used: CGFloat = 0
-            while rowEnd < buttons.count {
+            while rowEnd < activeButtonCount {
                 let w = min(widths[rowEnd], available)
                 let needed = rowEnd == i ? w : used + itemSpacing + w
                 if rowEnd > i && needed > available { break }
@@ -587,33 +795,68 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
                 x += w + itemSpacing + extra
             }
 
-            let sep = UIView(frame: CGRect(x: sideInset, y: y + rowHeight - hairline, width: max(0, bounds.width - 2 * sideInset), height: hairline))
-            sep.backgroundColor = palette.stripDivider.withAlphaComponent(0.35)
-            sep.isUserInteractionEnabled = false
-            scrollView.addSubview(sep)
-            separators.append(sep)
+            let sep: UIView
+            if rowIndex < separators.count {
+                sep = separators[rowIndex]
+                sep.isHidden = false
+            } else {
+                sep = UIView()
+                sep.backgroundColor = palette.stripDivider.withAlphaComponent(0.35)
+                sep.isUserInteractionEnabled = false
+                scrollView.addSubview(sep)
+                separators.append(sep)
+            }
+            sep.frame = CGRect(x: sideInset, y: y + rowHeight - hairline, width: max(0, bounds.width - 2 * sideInset), height: hairline)
 
             rowIndex += 1
             i = rowEnd
+        }
+
+        for index in rowIndex..<separators.count {
+            separators[index].isHidden = true
         }
 
         scrollView.contentSize = CGSize(width: bounds.width, height: CGFloat(rowIndex) * rowHeight + 8)
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        let scrolled = scrollView.contentOffset.y > 2
+        let targetAlpha: CGFloat = (scrolled && showsCollapseButton) ? 0.92 : 0
+        if abs(collapseBackdrop.alpha - targetAlpha) > 0.01 {
+            collapseBackdrop.alpha = targetAlpha
+        }
         guard scrollView.contentSize.height > scrollView.bounds.height else { return }
-        if scrollView.contentOffset.y + scrollView.bounds.height >= scrollView.contentSize.height - 80 {
+        if scrollView.contentOffset.y + scrollView.bounds.height >= scrollView.contentSize.height - 120 {
             onLoadMore?()
         }
     }
 
     private func applyPalette() {
-        collapseButton.configuration?.baseForegroundColor = palette.textMuted
+        collapseButton.tintColor = palette.textMuted
+        collapseBackdrop.backgroundColor = palette.backdrop
+        let highlightColor = palette.stripText.withAlphaComponent(0.42)
         for button in buttons {
             button.setTitleColor(palette.stripText, for: .normal)
+            button.setTitleColor(highlightColor, for: .highlighted)
         }
         for separator in separators {
             separator.backgroundColor = palette.stripDivider.withAlphaComponent(0.35)
+        }
+    }
+
+    @objc private func handleCollapsePan(_ recognizer: UIPanGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            didTriggerCollapsePan = false
+        case .changed:
+            guard !didTriggerCollapsePan else { return }
+            let translation = recognizer.translation(in: self)
+            if translation.y <= -16, abs(translation.y) > abs(translation.x) * 1.1 {
+                didTriggerCollapsePan = true
+                onCollapse?()
+            }
+        default:
+            didTriggerCollapsePan = false
         }
     }
 

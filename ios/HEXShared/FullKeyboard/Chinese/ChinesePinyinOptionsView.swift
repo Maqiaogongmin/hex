@@ -14,7 +14,7 @@ final class ChinesePinyinOptionsView: UIView {
     var onPick: ((String) -> Void)?
     var onClose: (() -> Void)?
 
-    private let scrollView = UIScrollView()
+    private let scrollView = CandidateScrollView()
     private let stack = UIStackView()
     private let titleLabel = UILabel()
     private let closeButton = UIButton(type: .custom)
@@ -23,7 +23,7 @@ final class ChinesePinyinOptionsView: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         isOpaque = false
-        backgroundColor = .clear
+        backgroundColor = .keyboardTouchFill
         clipsToBounds = true
 
         scrollView.showsHorizontalScrollIndicator = false

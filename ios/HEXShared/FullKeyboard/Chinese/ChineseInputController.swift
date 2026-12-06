@@ -29,6 +29,7 @@ final class ChineseInputController {
     private var session: PinyinSession?
     private(set) var loadError: PinyinError?
     private var snapshot: HostSnapshot?
+    private(set) var stateVersion: UInt64 = 0
     /// Tests pin a throwaway directory so a run never learns into the App Group. The keyboard
     /// leaves it nil and follows `ChineseLearningSettings`.
     var userDirectory: URL?
@@ -66,9 +67,11 @@ final class ChineseInputController {
             return true
         } catch let error as PinyinError {
             loadError = error
+            stateVersion &+= 1
             return false
         } catch {
             loadError = .missingData
+            stateVersion &+= 1
             return false
         }
     }
@@ -83,7 +86,7 @@ final class ChineseInputController {
         session?.clear()
         session = nil
         self.engine = nil
-        onStateChange?()
+        notifyStateChange()
     }
 
     func setLayout(_ layout: Layout) {
@@ -95,6 +98,7 @@ final class ChineseInputController {
         } else {
             session = nil
         }
+        stateVersion &+= 1
     }
 
     /// Types a letter (26-key) or digit (nine-key). False when the key is not part of the
@@ -104,7 +108,7 @@ final class ChineseInputController {
         guard prepare() else { return false }
         if !isComposing { snapshot = host }
         guard session?.type(key) == true else { return false }
-        onStateChange?()
+        notifyStateChange()
         return true
     }
 
@@ -113,7 +117,7 @@ final class ChineseInputController {
         guard prepare() else { return false }
         if !isComposing { snapshot = host }
         guard session?.typeLetter(key) == true else { return false }
-        onStateChange?()
+        notifyStateChange()
         return true
     }
 
@@ -122,7 +126,7 @@ final class ChineseInputController {
     func deleteBackward() -> Bool {
         guard isComposing else { return false }
         let changed = session?.deleteBackward() == true
-        if changed { onStateChange?() }
+        if changed { notifyStateChange() }
         if !isComposing { snapshot = nil }
         return changed
     }
@@ -130,16 +134,24 @@ final class ChineseInputController {
     /// Picks a candidate on the current page. Returns the text to commit when the whole
     /// composition is done, nil while it goes on.
     func select(_ index: Int) -> String? {
-        guard let text = session?.select(index) else { return nil }
-        finish(text)
-        return text
+        guard let session else { return nil }
+        if let text = session.select(index) {
+            finish(text)
+            return text
+        }
+        notifyStateChange()
+        return nil
     }
 
     /// Picks a candidate by its absolute index across pages.
     func select(absolute index: Int) -> String? {
-        guard let text = session?.select(absolute: index) else { return nil }
-        finish(text)
-        return text
+        guard let session else { return nil }
+        if let text = session.select(absolute: index) {
+            finish(text)
+            return text
+        }
+        notifyStateChange()
+        return nil
     }
 
     /// Reads up to `limit` candidates from `start` across pages without changing the page.
@@ -149,7 +161,7 @@ final class ChineseInputController {
 
     func pickPinyin(_ pinyin: String) {
         session?.pickPinyin(pinyin)
-        onStateChange?()
+        notifyStateChange()
     }
 
     /// Confirms every open syllable with its first candidate, as punctuation, return, space and
@@ -182,7 +194,7 @@ final class ChineseInputController {
     func separate() -> Bool {
         guard layout == .t9, let session, session.isComposing else { return false }
         let took = session.type("'")
-        if took { onStateChange?() }
+        if took { notifyStateChange() }
         return took
     }
 
@@ -235,13 +247,13 @@ final class ChineseInputController {
     func clearLearning() {
         guard let engine else {
             PinyinEngine.clearStoredLearning()
-            onStateChange?()
+            notifyStateChange()
             return
         }
         discard()
         engine.clearLearning()
         session = PinyinSession(engine: engine, layout: layout.pinyinLayout)
-        onStateChange?()
+        notifyStateChange()
     }
 
     /// Throws the composition away without touching the host. Used when the field, cursor or
@@ -253,7 +265,7 @@ final class ChineseInputController {
         }
         session?.clear()
         snapshot = nil
-        onStateChange?()
+        notifyStateChange()
     }
 
     /// The host's text changed. Our own commit leaves no composition (it is cleared before
@@ -288,6 +300,11 @@ final class ChineseInputController {
     private func finish(_ text: String) {
         session?.clear()
         snapshot = nil
+        notifyStateChange()
+    }
+
+    private func notifyStateChange() {
+        stateVersion &+= 1
         onStateChange?()
     }
 }

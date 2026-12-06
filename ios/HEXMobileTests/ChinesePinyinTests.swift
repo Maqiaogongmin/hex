@@ -776,7 +776,7 @@ final class ChinesePinyinTests: XCTestCase {
 
         var titles: [String] = []
         func collect(_ view: UIView) {
-            if let button = view as? UIButton, let title = button.configuration?.title {
+            if let button = view as? UIButton, !button.isHidden, let title = button.title(for: .normal) {
                 titles.append(title)
             }
             view.subviews.forEach(collect)
@@ -831,6 +831,14 @@ final class ChinesePinyinTests: XCTestCase {
         view.layoutIfNeeded()
         XCTAssertFalse(view.chineseBar.isHidden)
         XCTAssertNil(view.chineseCandidatesPanel)
+
+        let expand = try! XCTUnwrap(view.chineseBar.viewWithAccessibilityIdentifier("chinese-expand-candidates"))
+        let expandInView = expand.convert(expand.bounds, to: view)
+        let expandHit = view.hitTest(CGPoint(x: expandInView.midX, y: expandInView.midY), with: nil)
+        XCTAssertTrue(
+            expandHit === expand || expandHit?.isDescendant(of: expand) == true,
+            "expand button must receive touches directly without plane intercepting"
+        )
 
         view.setChineseCandidatesExpanded(true)
         view.layoutIfNeeded()
@@ -998,7 +1006,7 @@ final class ChinesePinyinTests: XCTestCase {
         XCTAssertEqual(view.engine.chinese.candidates.first?.text, "哭")
         let emojiButton = view.chineseBar.viewWithAccessibilityIdentifier("chinese-emoji-0") as? UIButton
         XCTAssertNotNil(emojiButton, "typing ku (哭) should offer an emoji suggestion")
-        XCTAssertEqual(emojiButton?.configuration?.title, "😭")
+        XCTAssertEqual(emojiButton?.title(for: .normal), "😭")
 
         let secondCandidate = view.chineseBar.viewWithAccessibilityIdentifier("chinese-candidate-1") as? UIButton
         XCTAssertNotNil(secondCandidate)
@@ -1015,6 +1023,55 @@ final class ChinesePinyinTests: XCTestCase {
         view.engine.pickChinesePinyin("ku")
         view.layoutIfNeeded()
         XCTAssertNil(view.chineseBar.viewWithAccessibilityIdentifier("chinese-emoji-0"))
+    }
+
+    func testCandidateScrollViewsCancelButtonTouchesImmediately() {
+        let bar = ChineseCandidateBarView(frame: CGRect(x: 0, y: 0, width: 393, height: 66))
+        bar.isTwoLine = true
+        bar.reload(preedit: "ni hao", candidates: ["你好", "你敢", "米高"], pinyinOptions: ["ni", "mi"])
+        bar.layoutIfNeeded()
+
+        let sampleButton = UIButton(type: .custom)
+        XCTAssertFalse(bar.scrollView.delaysContentTouches)
+        XCTAssertTrue(bar.scrollView.canCancelContentTouches)
+        XCTAssertTrue(bar.scrollView.touchesShouldCancel(in: sampleButton))
+        XCTAssertFalse(bar.optionsScroll.delaysContentTouches)
+        XCTAssertTrue(bar.optionsScroll.touchesShouldCancel(in: sampleButton))
+
+        let panel = ChineseCandidatePanelView(frame: CGRect(x: 0, y: 0, width: 393, height: 220))
+        panel.reload(candidates: ["你好", "你敢", "米高"])
+        panel.layoutIfNeeded()
+        XCTAssertFalse(panel.scrollView.delaysContentTouches)
+        XCTAssertTrue(panel.scrollView.canCancelContentTouches)
+        XCTAssertTrue(panel.scrollView.touchesShouldCancel(in: sampleButton))
+
+        var barAlpha: CGFloat = 0
+        bar.backgroundColor?.getWhite(nil, alpha: &barAlpha)
+        XCTAssertGreaterThan(barAlpha, 0, "keyboard extension drops touches on fully transparent candidate bar")
+
+        var panelAlpha: CGFloat = 0
+        panel.backgroundColor?.getWhite(nil, alpha: &panelAlpha)
+        XCTAssertGreaterThan(panelAlpha, 0, "keyboard extension drops touches on fully transparent candidate panel")
+
+        let pinyinOptions = ChinesePinyinOptionsView(frame: CGRect(x: 0, y: 0, width: 393, height: 66))
+        var optionsAlpha: CGFloat = 0
+        pinyinOptions.backgroundColor?.getWhite(nil, alpha: &optionsAlpha)
+        XCTAssertGreaterThan(optionsAlpha, 0, "keyboard extension drops touches on fully transparent pinyin options")
+    }
+
+    func testChineseStateVersionTracksMutationsOnly() {
+        let controller = ChineseInputController()
+        controller.userDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ChinesePinyinTests-\(UUID().uuidString)")
+        let host = ChineseInputController.HostSnapshot(before: "", after: nil, document: nil, selection: "")
+        let v0 = controller.stateVersion
+        XCTAssertTrue(controller.type("n", host: host))
+        let v1 = controller.stateVersion
+        XCTAssertGreaterThan(v1, v0)
+        _ = controller.candidates(from: 0, limit: 10)
+        XCTAssertEqual(controller.stateVersion, v1)
+        XCTAssertTrue(controller.deleteBackward())
+        XCTAssertGreaterThan(controller.stateVersion, v1)
     }
 }
 
