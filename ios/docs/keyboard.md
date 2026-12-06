@@ -606,6 +606,58 @@ the experiment off the language isn't listed, Automatic never picks it, and a st
 ignored. Unit tests only (`HangulComposerTests`, `HangulKeyboardTests`,
 `KoreanKeyboardGatingTests`): no CI compiles the iOS targets and no device run checks it.
 
+**中文（拼音）:** Settings › Labs › Chinese keyboard (off by default,
+`experiments.chineseKeyboard`) adds 中文 to the list with two layouts: a 26-key QWERTY
+pinyin keyboard and Apple-style nine-key (九宫格) T9. `PinyinEngine` wraps the one in-process
+librime 1.18.0 from `ghostflyby/librime-xcframework`; `RimeData` holds the precompiled
+`hex` and `hex_t9` schemas and the Google Pinyin 65,105-entry word list (the build script is
+`scripts/build-chinese-ime-data.py`). `PinyinSession` keeps the composition local: letters or
+digits go to the candidate bar (`ChineseCandidateBarView`), not to the host, and space, return,
+pinyin-relevant punctuation, a layer or language switch, emoji
+and the globe confirm the first candidate before they act. The bar is painted like Apple's
+Chinese keyboard on an iPhone: the pinyin (`ni hao`) and up to four of the open digit run's
+syllables on the top line (tapping one narrows the candidates through
+`PinyinSession.pickPinyin`; the rest are in `ChinesePinyinOptionsView`, opened by 选拼音), a
+hairline, then plain 18.5 pt candidates — five a page, scrolling with a chevron at the trailing
+end — on the bar's lower line. A candidate tap commits the chosen
+word; delete takes pinyin back one key, and a picked nine-key syllable returns to its digits.
+An outside text or cursor change, a field change or hiding the keyboard discards the
+composition and writes nothing into the new place. Chinese has no accent holds, spelling
+dictionary, autocorrect, swipe typing or word suggestions, and with the experiment off the
+language isn't listed, Automatic never picks it, and a stored "zh" is ignored. The candidate
+bar itself needs no App Group; learning does. Unit tests: `ChinesePinyinTests`.
+
+**Learning:** Learn how I type (Settings › Privacy) also covers Chinese, without a second
+learning switch. While the Chinese keyboard experiment and that switch are both on, the
+precompiled schemas (`enable_user_dict: true`) keep the pinyin words you pick in librime's
+user dictionary under the App Group's `Library/Application Support/Rime`
+(`ChineseLearningSettings.persistentUserDirectory`), falling back to the keyboard extension's
+own Application Support when the group can't be written. Turning Learn how I type off starts
+the engine in a temporary directory that is cleared at every launch, so nothing carries over.
+Delete what Hex learned bumps an App Group generation (`experiments.chineseLearning.resetGeneration`)
+and posts a Darwin notification; the keyboard that owns the open LevelDB finalizes, removes
+its `.userdb` files and initializes again, either on the notification or the next time it
+appears. The app never deletes an open database itself. Sentence candidates (`jintiantianqihenhao`
+→ 今天天气很好) come from the same `script_translator`, and the tests pin that sample.
+
+On nine-key, 2–9 always start or continue pinyin (digits 0–9 come from the 123 page), `1` types
+`，。？！` in turn (confirming the words first while composing), and 分隔 splits a syllable with
+`'`. The plane is Apple's Chinese keyboard's (iPhone 16 Pro Max, iOS 27.3): five equal columns
+8 pt in, 49 pt keys on a 56 pt pitch, `123` / `#@¥` / `ABC` / emoji down the left,
+delete / 分隔 / 选定 down the right (选定 confirms without a new line), and emoji / 选拼音 /
+空格 on the bottom row; the 1–9 keys' faces are their marks (`，。？！`) and letters. `ABC` switches
+through the keyboard's language list (to English when Chinese and English are enabled; a
+space-bar swipe switches languages too). Layout choice (Nine-key vs QWERTY) lives only in
+Settings › Keyboard › Languages › Layout. The Hex key sits in the 66 pt two-line bar's trailing
+end (pinyin line, divider at 24 pt, words at 44 pt), as on the 26-key Chinese layout, so the bar
+and the expanded candidate panel's first row reserve its cell and never overlap it; the system
+dictation key is disabled because Hex has its own. `123` and `#@¥` switch pages
+on touch-down, and only a real slide (10 pt) types the character under the finger: a tap that
+drifts a point or two stays on the numbers or symbols. Nine-key is iPhone-only (an iPad keeps
+the QWERTY keys), and its number row has no band on any page: 123 stays exactly as tall as the
+letters, so switching pages cannot grow the keyboard over the field. Snapshot:
+`full-keyboard-t9 --keyboard-layout zh --keyboard-letters t9`.
+
 ## Layout per language (Settings › Keyboard › Languages › Layout)
 
 Each language the keys

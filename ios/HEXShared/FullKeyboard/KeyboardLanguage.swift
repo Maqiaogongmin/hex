@@ -55,6 +55,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
     case greek = "el"
     case serbianLatin = "sr-Latn"
     case korean = "ko"
+    case chinese = "zh"
 
     /// Its own name, as Apple's keyboard list shows it.
     var displayName: String {
@@ -80,6 +81,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .greek: "Ελληνικά"
         case .serbianLatin: "Srpski"
         case .korean: "한국어"
+        case .chinese: "中文（拼音）"
         }
     }
 
@@ -133,13 +135,16 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .greek: "el-GR"
         case .serbianLatin: "sr-Latn-RS"
         case .korean: "ko-KR"
+        case .chinese: "zh-CN"
         }
     }
 
     /// Latin letters, so another Latin-script language can be autocorrected on its keys
     /// (bilingual autocorrect). Russian's and Ukrainian's are Cyrillic, Greek's Greek, and
     /// Korean's Hangul.
-    var isLatin: Bool { self != .russian && self != .ukrainian && self != .greek && self != .korean }
+    var isLatin: Bool {
+        self != .russian && self != .ukrainian && self != .greek && self != .korean && self != .chinese
+    }
 
     /// Apple's Czech and Slovak keyboards type on the same keys ("QWERTZ – Czech/Slovak" and
     /// "QWERTY – Czech/Slovak", the ´ and ˇ keys ending rows 2 and 3; iOS 26.5 and 27.2
@@ -220,6 +225,9 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         // Apple's French keyboards' own layouts add the apostrophe key (`FrenchTyping`).
         case .qwerty where self == .frenchCanadian: ownLetterRows
         case .qwerty: ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
+        // Only Chinese offers nine-key letter rows, and the layout builds them itself; pages that
+        // fall back to letter rows (an iPad, 123) keep QWERTY.
+        case .t9: ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
         case .qwertz where self == .frenchSwiss: ownLetterRows
         case .qwertz: ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
         case .azerty where self == .french: ownLetterRows
@@ -260,6 +268,8 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .serbianLatin: [.qwertz, .qwerty, .azerty]
         // Apple's one Swedish layout, "QWERTY-Swedish-Finnish" (InputMode_sv, iOS 27.2 runtime).
         case .norwegian, .swedish, .russian, .ukrainian, .greek, .korean: [.own]
+        // Chinese offers the nine-key T9 layout beside full QWERTY pinyin.
+        case .chinese: [.qwerty, .t9]
         }
     }
 
@@ -281,6 +291,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .qwertz: "QWERTZ"
         case .azerty: "AZERTY"
         case .dvorak: "Dvorak"
+        case .t9: String(localized: "Nine-key")
         case .own:
             switch self {
             case .german, .czech, .slovak, .hungarian: "QWERTZ – \(displayName)"
@@ -292,7 +303,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
 
     private var ownLetterRows: [String] {
         switch self {
-        case .english, .italian, .portuguese, .polish, .romanian, .dutch:
+        case .english, .italian, .portuguese, .polish, .romanian, .dutch, .chinese:
             ["qwertyuiop", "asdfghjkl", "zxcvbnm"]
         // Apple's "AZERTY – French", the first layout Français (France) and (Belgique) list
         // (iOS 27.2 simulator): row 3 is W to N and the apostrophe key, seven keys a letter wide
@@ -366,6 +377,8 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
                 "c": ["c", "ç", "ć", "č", "ċ"],
                 "n": ["n", "ñ", "ń", "ņ", "ň"],
             ]
+        case .chinese:
+            [:]
         case .norwegian:
             [
                 "e": ["e", "ë", "è", "é", "ê", "ė", "ę", "ē", "ẹ", "ǝ", "ẽ"],
@@ -671,7 +684,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
     /// system keyboard's held $, is held there.
     var symbolHolds: [String: [String]] {
         switch self {
-        case .english, .serbianLatin, .korean, .hungarian:
+        case .english, .serbianLatin, .korean, .hungarian, .chinese:
             [:]
         case .norwegian:
             [
@@ -786,7 +799,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .serbianLatin: ["sr_Latn", "sr_Latn_RS", "sr-Latn"]
         // No dictionary: Hangul is composed, not spelled, and never autocorrected into another
         // language.
-        case .korean: []
+        case .korean, .chinese: []
         }
     }
 
@@ -828,7 +841,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .hungarian:
             ["az", "és", "is", "de", "ha", "ez", "el", "ki", "be", "rá", "én", "te", "mi", "ne", "se"]
         case .norwegian, .swedish, .german, .french, .frenchCanadian, .frenchSwiss, .portuguese, .polish,
-             .czech, .slovak, .dutch, .romanian, .russian, .ukrainian, .greek, .serbianLatin, .korean:
+             .czech, .slovak, .dutch, .romanian, .russian, .ukrainian, .greek, .serbianLatin, .korean, .chinese:
             []
         }
     }
@@ -858,7 +871,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
             ]
         case .english, .norwegian, .swedish, .spanish, .german, .french, .frenchCanadian, .frenchSwiss,
              .portuguese, .polish, .czech, .slovak, .hungarian, .dutch, .romanian, .russian, .ukrainian,
-             .greek, .serbianLatin, .korean:
+             .greek, .serbianLatin, .korean, .chinese:
             [:]
         }
     }
@@ -871,7 +884,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case .italian: ["e": "è", "ce": "c'è"]
         case .english, .norwegian, .swedish, .spanish, .german, .french, .frenchCanadian, .frenchSwiss,
              .portuguese, .polish, .czech, .slovak, .hungarian, .dutch, .romanian, .russian, .ukrainian,
-             .greek, .serbianLatin, .korean:
+             .greek, .serbianLatin, .korean, .chinese:
             [:]
         }
     }
@@ -912,7 +925,8 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
     /// Apple's keyboard for the region: QWERTY in Canada, QWERTZ in Switzerland, else AZERTY.
     static func matching(
         _ identifier: String,
-        koreanEnabled: Bool = KoreanKeyboardExperiment.isEnabled
+        koreanEnabled: Bool = KoreanKeyboardExperiment.isEnabled,
+        chineseEnabled: Bool = ChineseKeyboardExperiment.isEnabled
     ) -> KeyboardLanguage? {
         let parts = identifier.lowercased()
             .split(whereSeparator: { $0 == "-" || $0 == "_" })
@@ -942,6 +956,7 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
         case "el": return .greek
         case "sr": return parts.contains("latn") ? .serbianLatin : nil
         case "ko": return koreanEnabled ? .korean : nil
+        case "zh": return chineseEnabled ? .chinese : nil
         default: return nil
         }
     }
@@ -950,9 +965,12 @@ nonisolated enum KeyboardLanguage: String, CaseIterable, Sendable {
     /// is on, so off it is not listed, Automatic never picks it, and a stored "ko" is ignored
     /// (`LanguageSettings.keyboardLanguages`).
     static func selectable(
-        koreanEnabled: Bool = KoreanKeyboardExperiment.isEnabled
+        koreanEnabled: Bool = KoreanKeyboardExperiment.isEnabled,
+        chineseEnabled: Bool = ChineseKeyboardExperiment.isEnabled
     ) -> [KeyboardLanguage] {
-        allCases.filter { $0 != .korean || koreanEnabled }
+        allCases.filter {
+            ($0 != .korean || koreanEnabled) && ($0 != .chinese || chineseEnabled)
+        }
     }
 
     /// The layouts of the iPhone's own keyboards, then of its preferred languages, in that
@@ -1001,6 +1019,9 @@ nonisolated enum KeyboardLetterLayout: String, CaseIterable, Sendable {
     /// Apple's iPhone Dvorak (English): P Y F G C R L and delete, A O E U I D H T N S edge to
     /// edge, shift and Q J K X B M W V Z, on keys a little narrower so that row fits.
     case dvorak
+    /// Nine-key T9, offered by Chinese on an iPhone: digits 2–9 type pinyin, 1 splits a syllable
+    /// or types punctuation, and the number row has no band there.
+    case t9
 }
 
 /// Settings › Keyboard › Languages as the keys use it: the languages the space bar switches

@@ -401,6 +401,16 @@ extension FullKeyboardView {
         return strip
     }
 
+    func chineseEmojiSuggestions(for candidates: [String]) -> [String] {
+        guard showsEmojiSuggestions, emojiPanel == nil, !routedTarget.isSearching, allowsEmojiShortcodes,
+              let first = candidates.first, !first.isEmpty,
+              let library = loadEmojiLibrary() else { return [] }
+        let usage = makeEmojiUsage()
+        return EmojiSuggester.forWord(EmojiText.fold(first), library: library, limit: 2).map {
+            emojiText($0, library: library, usage: usage)
+        }
+    }
+
     // MARK: - Fixtures
 
     /// Fixtures: open the panel, optionally searching `query`.

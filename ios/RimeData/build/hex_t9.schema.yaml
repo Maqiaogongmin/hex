@@ -1,0 +1,50 @@
+__build_info:
+  rime_version: 1.18.0
+  timestamps:
+    default: 1796537079
+    default.custom: 0
+    hex_t9.custom: 0
+    hex_t9.schema: 1796537079
+engine:
+  filters:
+    - uniquifier
+  processors:
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+menu:
+  page_size: 5
+schema:
+  name: "九宫格"
+  schema_id: hex_t9
+  version: 1
+speller:
+  algebra:
+    - "derive/^([nl])v$/$1ve/"
+    - "derive/^([nl])ue$/$1ve/"
+    - "derive/^([nl])ue$/$1v/"
+    - "abbrev/^([a-z]).+$/$1/"
+    - "abbrev/^([zcs]h).+$/$1/"
+    - "derive/[abc]/2/"
+    - "derive/[def]/3/"
+    - "derive/[ghi]/4/"
+    - "derive/[jkl]/5/"
+    - "derive/[mno]/6/"
+    - "derive/[pqrs]/7/"
+    - "derive/[tuv]/8/"
+    - "derive/[wxyz]/9/"
+  alphabet: zyxwvutsrqponmlkjihgfedcba98765432
+  delimiter: " '"
+  initials: zyxwvutsrqponmlkjihgfedcba98765432
+translator:
+  dictionary: hex
+  enable_user_dict: true
+  enable_word_completion: true
+  prism: hex_t9
+  spelling_hints: 100

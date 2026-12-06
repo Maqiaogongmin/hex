@@ -125,7 +125,7 @@ nonisolated final class EmojiLibrary: @unchecked Sendable {
     // MARK: - Loading
 
     /// The layouts with an index; any other language reads English's.
-    static let languages = ["en", "nb", "es", "de"]
+    static let languages = ["en", "nb", "es", "de", "zh"]
 
     /// The newest emoji version every supported iOS draws; newer ones are listed only if
     /// the emoji font draws them.

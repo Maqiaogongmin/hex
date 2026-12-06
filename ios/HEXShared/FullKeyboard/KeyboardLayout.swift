@@ -23,8 +23,16 @@ nonisolated enum KeyKind: Equatable, Hashable, Sendable {
     case globe
     /// Opens the emoji panel (Settings › Keyboard › Emoji).
     case emoji
+    /// Chinese's nine-key bottom row: switches between Chinese and English through the keyboard's
+    /// own language list, as a space-bar swipe does.
+    case languageSwitch
     /// Hides the keyboard, as Apple's iPad keyboard's bottom-right key does (docked iPad only).
     case dismiss
+    /// Chinese's nine-key separator beside the letter columns: splits a syllable with `'` while
+    /// composing, as Apple's 分隔 key does.
+    case chineseSeparator
+    /// Chinese's nine-key 选拼音 key: opens the pinyin choices for the open digit run.
+    case chinesePinyinOptions
 }
 
 nonisolated struct KeyboardKey: Equatable, Sendable {
@@ -44,6 +52,9 @@ nonisolated struct KeyboardKey: Equatable, Sendable {
     /// What pulling the key down types, drawn small above its label: Apple's key flicks on a
     /// docked iPad (`KeyboardFlicks`); nil elsewhere.
     var flick: String?
+    /// Nine-key's key face ("ABC", or "，。" on 1), with the digit it types small above; nil
+    /// everywhere else.
+    var subLabel: String? = nil
 
     var character: String? {
         if case .character(let text) = kind { return text }
@@ -227,6 +238,9 @@ nonisolated struct KeyboardMetrics: Equatable, Sendable {
     /// The strip is Apple's prediction bar (`withAppleBar(turned:)`): as thick as Apple's, its
     /// words on Apple's line and a pending word in Apple's cell-wide bubble.
     var appleBar = false
+    /// Chinese nine-key's two-line bar, as Apple draws it: pinyin choices above, words below
+    /// (`nineKey(innerWidth:)`). Its words centre 62 pt down, on Apple's line.
+    var nineKeyBar = false
 
     /// Apple's keycap corners (iOS 27.2: the same on every iPhone, measured from screenshots
     /// against keys Hex drew at known radii).
@@ -288,6 +302,24 @@ nonisolated struct KeyboardMetrics: Equatable, Sendable {
                 keysTop: 0, keysBottom: appleRowsAreIOS26 ? 5 : 7, cornerRadius: keyCornerRadius
             )
         }
+    }
+
+    /// Chinese's nine-key board on an iPhone, painted from Apple's own (iPhone 16 Pro Max,
+    /// iOS 27.3, beside Hex in the same field): five 80 pt columns with 6.3 pt gaps 8 pt in from
+    /// the sides, 49 pt keycaps on a 56 pt pitch, four rows ending on the view's bottom edge,
+    /// under a 93 pt two-line bar (pinyin choices 18.5 pt down, a divider at 35, words 62 pt
+    /// down). 310 pt in all on a 440 pt screen.
+    static func nineKey(orientation: KeyboardOrientation, innerWidth: CGFloat) -> KeyboardMetrics? {
+        guard orientation == .portrait else { return nil }
+        let side: CGFloat = 8
+        let gap: CGFloat = 19.0 / 3.0
+        let keyWidth = (innerWidth - 2 * side - 4 * gap) / 5
+        return KeyboardMetrics(
+            side: side, gap: gap, rowGap: 7, keyHeight: keyWidth * 49.0 / 80.0,
+            stripTop: 0, stripHeight: 66, stripBottom: 0,
+            keysTop: 0, keysBottom: 0, cornerRadius: keyCornerRadius,
+            nineKeyBar: true
+        )
     }
 
     /// Turned, Apple's keys are the same on every iPhone (17e, 17 Pro, Air, 17 Pro Max and SE,
@@ -657,7 +689,9 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
         // Apple's docked iPad German is QWERTZ without ü, ö and ä, which it holds on u, o and a
         // (iPad mini, iPadOS 27.2), as Hex's plain QWERTZ does.
         let offered = language.offered(letters)
-        let letters = pad?.isDocked == true && language == .german && offered == .own ? .qwertz : offered
+        // Nine-key is an iPhone layout: an iPad shows this language's letters as QWERTY instead.
+        var letters = offered == .t9 && pad != nil ? .qwerty : offered
+        if pad?.isDocked == true, language == .german, letters == .own { letters = .qwertz }
         self.letters = letters
         // Docked on an iPad the Hex key is on the bottom row, where Apple's dictation key is.
         self.hexPlacement = pad?.isDocked == true ? .leftOfSpace : hexPlacement
@@ -677,10 +711,15 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
         self.commaPeriodKeys = commaPeriodKeys && pad == nil && layer == .letters && field == .text
             && !self.dvorakPunctuation
         let innerWidth = width - 2 * self.horizontalInset
-        var metrics = KeyboardMetrics.for(
-            orientation, innerWidth: innerWidth, posture: posture, windowInset: windowInset, phoneSize: phoneSize, pad: pad,
-            numberRow: numberRow, joinsUnfoldedKeyboard: joinsUnfoldedKeyboard
-        )
+        let isNineKey = Self.isNineKey(language: language, letters: letters, pad: pad)
+        let nineKeyLetters = layer == .letters && isNineKey
+        let nineKeyBoard = isNineKey && orientation == .portrait
+        var metrics = nineKeyBoard
+            ? KeyboardMetrics.nineKey(orientation: orientation, innerWidth: innerWidth)!
+            : KeyboardMetrics.for(
+                orientation, innerWidth: innerWidth, posture: posture, windowInset: windowInset, phoneSize: phoneSize, pad: pad,
+                numberRow: numberRow && !nineKeyBoard, joinsUnfoldedKeyboard: joinsUnfoldedKeyboard
+            )
         if let availableHeight { metrics = metrics.fitted(toHeight: availableHeight) }
         self.metrics = metrics
         if field.isNumberPad, metrics.pad == nil {
@@ -690,6 +729,21 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
                 width: width, metrics: metrics, orientation: orientation, posture: posture, phoneSize: phoneSize,
                 decimal: field == .decimalPad, showsGlobe: showsGlobe, inset: self.horizontalInset, hexPlacement: hexPlacement,
                 joinsUnfoldedKeyboard: joinsUnfoldedKeyboard
+            )
+            return
+        }
+        // Chinese's nine-key: a 3×3 digit plane and a bottom row with 中/英 and delete.
+        if nineKeyLetters {
+            padLetterWidth = nil
+            split = nil
+            keys = Self.buildT9Keys(
+                width: width,
+                metrics: metrics,
+                field: field,
+                showsGlobe: showsGlobe,
+                showsEmoji: showsEmoji,
+                inset: self.horizontalInset,
+                hexPlacement: hexPlacement
             )
             return
         }
@@ -765,12 +819,17 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
 
     static func height(
         for orientation: KeyboardOrientation,
+        innerWidth: CGFloat? = nil,
         posture: KeyboardPosture = .phone,
         phoneSize: KeyboardPhoneSize = .regular,
         pad: KeyboardPadPlacement? = nil,
-        numberRow: Bool = false
+        numberRow: Bool = false,
+        nineKey: Bool = false
     ) -> CGFloat {
-        KeyboardMetrics.for(orientation, posture: posture, phoneSize: phoneSize, pad: pad, numberRow: numberRow).totalHeight
+        if nineKey, pad == nil, let metrics = KeyboardMetrics.nineKey(orientation: orientation, innerWidth: innerWidth ?? 402) {
+            return metrics.totalHeight
+        }
+        return KeyboardMetrics.for(orientation, posture: posture, phoneSize: phoneSize, pad: pad, numberRow: numberRow).totalHeight
     }
 
     /// `KeyboardKey.row` for Settings › Keyboard › Number row's digits (row 1 is 0, the strip's
@@ -1296,6 +1355,85 @@ nonisolated struct KeyboardLayout: Equatable, Sendable {
         if placement.isInStrip {
             keys.append(stripHexKey(width: width, metrics: m, inset: inset, placement: placement))
         }
+        return keys
+    }
+
+    /// Chinese's nine-key plane, painted like Apple's Chinese keyboard on an iPhone: five equal
+    /// columns 8 pt in from each side, 123 \#@¥ and ABC down the left, delete 分隔 and 选定
+    /// down the right, 1–9 in the middle three columns (the 1 key its marks, 2–9 their letters),
+    /// and a bottom row of emoji, 选拼音 and 空格; the Hex key sits in the strip. Only the keys'
+    /// look is Apple's; the digits type pinyin, and 中/英 is gone (a space-bar swipe switches
+    /// languages, as Apple's does).
+    static func isNineKey(
+        language: KeyboardLanguage,
+        letters: KeyboardLetterLayout?,
+        pad: KeyboardPadPlacement?
+    ) -> Bool {
+        language == .chinese && language.offered(letters) == .t9 && pad == nil
+    }
+
+    private static func buildT9Keys(
+        width: CGFloat,
+        metrics m: KeyboardMetrics,
+        field: KeyboardFieldKind,
+        showsGlobe: Bool,
+        showsEmoji: Bool,
+        inset: CGFloat,
+        hexPlacement placement: HexKeyPlacement
+    ) -> [KeyboardKey] {
+        let innerWidth = width - 2 * inset
+        let left = inset + m.side
+        let columnW = (innerWidth - 2 * m.side - 4 * m.gap) / 5
+        let pitch = columnW + m.gap
+        func columnX(_ column: Int) -> CGFloat { left + CGFloat(column) * pitch }
+        func rowY(_ row: Int) -> CGFloat { m.stripArea + m.keysTop + CGFloat(row) * (m.keyHeight + m.rowGap) }
+
+        var items: [(kind: KeyKind, row: Int, frame: CGRect, label: String, subLabel: String?)] = []
+        func add(_ kind: KeyKind, row: Int, column: Int, columns: Int = 1, rows: Int = 1, label: String, subLabel: String? = nil) {
+            let width = CGFloat(columns) * columnW + CGFloat(columns - 1) * m.gap
+            let height = CGFloat(rows) * m.keyHeight + CGFloat(rows - 1) * m.rowGap
+            let frame = CGRect(x: columnX(column), y: rowY(row), width: width, height: height)
+            items.append((kind, row, frame, label, subLabel))
+        }
+
+        for index in 0..<9 {
+            let digit = String(index + 1)
+            add(.character(digit), row: index / 3, column: 1 + index % 3, label: digit,
+                subLabel: ChineseInputController.t9KeyFace(for: digit))
+        }
+
+        add(.layerSwitch(.numbers), row: 0, column: 0, label: "123")
+        add(.layerSwitch(.symbols), row: 1, column: 0, label: "#@\u{00A5}")
+        add(.languageSwitch, row: 2, column: 0, label: "ABC")
+        // Apple's nine-key keeps its emoji key whatever Settings › Keyboard › Emoji key says:
+        // the bottom-left cell is part of the five-column grid.
+        add(.emoji, row: 3, column: 0, label: "emoji")
+        add(.chinesePinyinOptions, row: 3, column: 1, label: "\u{9009}\u{62FC}\u{97F3}")
+        add(.space, row: 3, column: 2, columns: 2, label: "space")
+
+        add(.delete, row: 0, column: 4, label: "delete")
+        add(.chineseSeparator, row: 1, column: 4, label: "\u{5206}\u{9694}")
+        // 选定 while composing, return otherwise, as Apple's tall right-hand key.
+        add(.returnKey, row: 2, column: 4, rows: 2, label: "return")
+
+        let top = m.stripArea - max(m.stripBottom, stripTouchBand)
+        let bottomEdge = m.totalHeight
+        var keys: [KeyboardKey] = []
+        for item in items.sorted(by: { $0.row < $1.row || ($0.row == $1.row && $0.frame.minX < $1.frame.minX) }) {
+            let x0 = item.frame.minX <= inset + m.side + 0.5 ? 0 : item.frame.minX - m.gap / 2
+            let x1 = item.frame.maxX >= width - inset - m.side - 0.5 ? width : item.frame.maxX + m.gap / 2
+            let y0 = item.row == 0 ? top : item.frame.minY - m.rowGap / 2
+            let y1 = item.frame.maxY >= bottomEdge - 0.5 ? bottomEdge : item.frame.maxY + m.rowGap / 2
+            let hit = CGRect(x: x0, y: y0, width: max(0, x1 - x0), height: max(0, y1 - y0))
+            keys.append(KeyboardKey(
+                kind: item.kind, row: item.row, frame: item.frame, hitFrame: hit,
+                label: item.label, subLabel: item.subLabel
+            ))
+        }
+        keys.append(stripHexKey(
+            width: width, metrics: m, inset: inset,
+            placement: placement == .stripLeading ? .stripLeading : .stripTrailing
+        ))
         return keys
     }
 }

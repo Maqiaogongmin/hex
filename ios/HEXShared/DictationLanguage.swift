@@ -125,10 +125,11 @@ nonisolated struct LanguageSettings {
                 ?? []
             var seen = Set<KeyboardLanguage>()
             let koreanEnabled = KoreanKeyboardExperiment.isEnabled(in: defaults)
+            let chineseEnabled = ChineseKeyboardExperiment.isEnabled(in: defaults)
             return stored.compactMap(KeyboardLanguage.init(rawValue:))
                 .filter { seen.insert($0).inserted }
-                // 한국어 is ignored while its experiment is off, even if it was stored before.
-                .filter { $0 != .korean || koreanEnabled }
+                // 한국어 and 中文 are ignored while their experiments are off, even if stored.
+                .filter { ($0 != .korean || koreanEnabled) && ($0 != .chinese || chineseEnabled) }
         }
         nonmutating set {
             var seen = Set<KeyboardLanguage>()
@@ -163,7 +164,9 @@ nonisolated struct LanguageSettings {
             guard let language = defaults?.string(forKey: Key.currentKeyboardLanguage)
                 .flatMap(KeyboardLanguage.init(rawValue:)) else { return nil }
             let koreanEnabled = KoreanKeyboardExperiment.isEnabled(in: defaults)
-            return language == .korean && !koreanEnabled ? nil : language
+            let chineseEnabled = ChineseKeyboardExperiment.isEnabled(in: defaults)
+            return (language == .korean && !koreanEnabled)
+                || (language == .chinese && !chineseEnabled) ? nil : language
         }
         nonmutating set { defaults?.set(newValue?.rawValue, forKey: Key.currentKeyboardLanguage) }
     }

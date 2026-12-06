@@ -27,14 +27,17 @@ final class FullKeyboardEngine {
     static let stripTouchGuard: TimeInterval = 0.25
     /// How far along the space bar a language swipe must go; a shorter one types a space.
     static let languageSwipeDistance: CGFloat = 40
+    static let chineseMarkCycleWindow: TimeInterval = 0.8
+    static let nineKeyMarkFlickDistance: CGFloat = 18
 
     var shift = ShiftStateMachine()
     var layerState = KeyboardLayerState()
     private(set) var field: KeyboardFieldKind = .text
     var touches: [Int: ActiveTouch] = [:]
     /// Touch ids in the order they went down.
-    private var touchOrder: [Int] = []
+    var touchOrder: [Int] = []
     var lastSpaceAt: TimeInterval?
+    var lastChineseMarkTap: (index: Int, at: TimeInterval, before: String)?
     /// The text before the cursor just after a suggestion typed its word and a space (or held
     /// it, `spacePending`). A space typed next, while the text is still that, is swallowed.
     var suggestionSpaceBefore: String?
@@ -47,6 +50,8 @@ final class FullKeyboardEngine {
     var trackpadSelectionState = TrackpadSelectionState()
     /// Settings › Labs › Korean keyboard (두벌식): its switch and composing run.
     var korean = KoreanKeyboardState()
+    /// The Chinese pinyin composition for the current field, local until a commit.
+    let chinese = ChineseInputController()
 
     /// Where each letter of the word being typed was tapped (nil for one that came another
     /// way, such as an accent), for Spatial autocorrect.
@@ -170,10 +175,22 @@ final class FullKeyboardEngine {
     /// Whether the keys have the number row's band: its switch is on and this is an iPhone (the
     /// iPad keeps Apple's rows; `KeyboardMetrics.for`).
     var hasNumberRow: Bool { showsNumberRow && pad == nil }
+    /// Whether the number row's band shows now: nine-key has none, its digits are the keys, so
+    /// 123 keeps the same height as the letters (reserving the band there hid the field).
+    var showsNumberRowBand: Bool {
+        hasNumberRow && !isChineseNineKey
+    }
+    /// Chinese with nine-key on an iPhone: its own five-column measurements and two-line bar,
+    /// on every page, so 123 stays the same height as the letters.
+    var isChineseNineKey: Bool {
+        KeyboardLayout.isNineKey(language: layoutLanguage ?? language, letters: letterLayout, pad: pad)
+    }
     /// The letters, accents and spelling dictionary (Settings › Keyboard › Languages).
     var language: KeyboardLanguage = .english {
         didSet {
             guard language != oldValue else { return }
+            // A Chinese composition belongs to the old language: drop it without writing.
+            chinese.discard()
             commitHangulComposition()
             cancelAllTouches()
             retroactiveRepair.resetForLanguage()
@@ -218,6 +235,8 @@ final class FullKeyboardEngine {
     var onReturn: (() -> Void)?
     /// Called when the emoji key is let go.
     var onEmojiKey: (() -> Void)?
+    /// Chinese nine-key's 选拼音: the keyboard opens its pinyin choices for the open digits.
+    var onChinesePinyinOptions: (() -> Void)?
     /// The iPad's hide-keyboard key was let go on.
     var onDismissKey: (() -> Void)?
     /// Called when a swipe along the space bar switches language: 1 for the next (a swipe
@@ -256,7 +275,8 @@ final class FullKeyboardEngine {
     /// The key whose balloon shows: the newest character still held, or the one a 123, #+= or
     /// shift press slid onto (hidden while an accent menu is up).
     var previewKey: KeyboardKey? {
-        guard activeAccentMenu == nil, !layout.isNumberPad else { return nil }
+        guard activeAccentMenu == nil, !layout.isNumberPad,
+              !(layout.letters == .t9 && layout.layer == .letters) else { return nil }
         for id in touchOrder.reversed() {
             guard let touch = touches[id] else { continue }
             if let slid = touch.slideKey { return slid }
@@ -277,6 +297,8 @@ final class FullKeyboardEngine {
         }
         shift.reset()
         korean.reset()
+        chinese.discard()
+        chinese.refreshLearningDirectory()
         lastSpaceAt = nil
         suggestionSpaceBefore = nil
         forgetTypingContext()
@@ -297,6 +319,7 @@ final class FullKeyboardEngine {
 
     /// Call after the text or the cursor changed outside these keys.
     func textDidChange() {
+        chineseHostTextChanged()
         commitHangulIfHostMoved()
         lastSpaceAt = nil
         // The host's report may be an echo of the keys' own insert, or still lag it: either
@@ -342,7 +365,7 @@ final class FullKeyboardEngine {
     func refreshAutoCapitalization() {
         let before = shift
         shift.refreshAutoCapitalization(
-            AutoCapitalization.shouldCapitalize(
+            language != .chinese && AutoCapitalization.shouldCapitalize(
                 mode: autoCapitalizationMode,
                 before: typingContext,
                 hasText: target.hasText,
@@ -512,10 +535,10 @@ final class FullKeyboardEngine {
                     TypingLogField("chosen", .string(menu.selectedOption)),
                     TypingLogField("rollover", .bool(true)),
                 ])
-                commitAccentSelection(menu.selectedOption)
+                commitAccentChoice(for: touch, menu: menu, index: menu.selectedIndex)
                 activeAccentMenu = nil
                 activeAccentTouchID = nil
-            } else if !commitFlick(touch) {
+            } else if !commitFlick(touch), !commitNineKeyMarkFlick(touch) {
                 commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
             }
             touch.committed = true
@@ -545,14 +568,21 @@ final class FullKeyboardEngine {
         case .delete:
             deleteBackward()
         case .layerSwitch(let next):
+            _ = commitChineseComposition()
             commitHangulComposition()
             touch.returnLayer = layerState.layer
             layerState.switchTo(next)
             if next == .letters { shift.reset() }
             rebuildLayout(cause: "layer_key")
             if next == .letters { refreshAutoCapitalization() }
-        case .character, .space, .returnKey, .hex, .globe, .emoji, .dismiss:
+        case .character, .space, .returnKey, .emoji, .languageSwitch, .chineseSeparator, .chinesePinyinOptions:
             break
+        case .hex, .globe:
+            // Opening Hex, its menu or the keyboard list is an explicit move away from pinyin.
+            _ = commitChineseComposition()
+        case .dismiss:
+            // Hiding the keyboard drops the composition, as it does when the system hides it.
+            discardChineseComposition()
         }
         touches[id] = touch
         touchOrder.append(id)
@@ -568,33 +598,46 @@ final class FullKeyboardEngine {
         let dx = touch.point.x - touch.startPoint.x
         let dy = touch.point.y - touch.startPoint.y
         guard (dx * dx + dy * dy).squareRoot() <= Self.accentSlop else { return false }
-        guard let options = AccentCatalog.options(for: base, uppercase: isUppercase, language: layout.language, letters: layout.letters),
-              options.count > 1 else { return false }
-        if let cell = layout.metrics.accentCellWidth {
-            // Docked on an iPad: Apple's iPad menu, two rows, in place of the iPhone's arrangement.
-            let arrangement = AccentMenu.padArrangement(options, opensLeft: touch.key.frame.midX > layout.width * 0.52)
-            activeAccentMenu = AccentMenu.build(
-                for: touch.key.frame, arrangement: arrangement, in: layout.width, horizontalInset: layout.horizontalInset,
-                cellWidth: cell, cellHeight: AccentMenu.padCellHeight
-            )
-        } else if let arrangement = AccentCatalog.arrangement(for: base, uppercase: isUppercase, language: layout.language, letters: layout.letters) {
-            activeAccentMenu = AccentMenu.build(
+        if layout.language == .chinese, layout.letters == .t9, layerState.layer == .letters,
+           let t9Options = ChineseInputController.t9HoldOptions(for: base), t9Options.count > 1 {
+            activeAccentMenu = AccentMenu.buildCross(
                 for: touch.key.frame,
-                arrangement: arrangement,
+                centerLabel: ChineseInputController.t9KeyFace(for: base) ?? base,
+                directions: t9Options,
                 in: layout.width,
                 horizontalInset: layout.horizontalInset
             )
+            activeAccentTouchID = id
+            accentOpenCell = nil
         } else {
-            activeAccentMenu = AccentMenu.build(
-                for: touch.key.frame,
-                rawOptions: options,
-                in: layout.width,
-                horizontalInset: layout.horizontalInset
-            )
+            guard let options = AccentCatalog.options(for: base, uppercase: isUppercase, language: layout.language, letters: layout.letters),
+                  options.count > 1 else { return false }
+            if let cell = layout.metrics.accentCellWidth {
+                // Docked on an iPad: Apple's iPad menu, two rows, in place of the iPhone's arrangement.
+                let arrangement = AccentMenu.padArrangement(options, opensLeft: touch.key.frame.midX > layout.width * 0.52)
+                activeAccentMenu = AccentMenu.build(
+                    for: touch.key.frame, arrangement: arrangement, in: layout.width, horizontalInset: layout.horizontalInset,
+                    cellWidth: cell, cellHeight: AccentMenu.padCellHeight
+                )
+            } else if let arrangement = AccentCatalog.arrangement(for: base, uppercase: isUppercase, language: layout.language, letters: layout.letters) {
+                activeAccentMenu = AccentMenu.build(
+                    for: touch.key.frame,
+                    arrangement: arrangement,
+                    in: layout.width,
+                    horizontalInset: layout.horizontalInset
+                )
+            } else {
+                activeAccentMenu = AccentMenu.build(
+                    for: touch.key.frame,
+                    rawOptions: options,
+                    in: layout.width,
+                    horizontalInset: layout.horizontalInset
+                )
+            }
+            activeAccentTouchID = id
+            accentOpenCell = activeAccentMenu?.index(for: touch.point)
+            preselectQuickAccent(for: base)
         }
-        activeAccentTouchID = id
-        accentOpenCell = activeAccentMenu?.index(for: touch.point)
-        preselectQuickAccent(for: base)
         typingLog?.ui("accent_open", [
             TypingLogField("id", .int(id)),
             TypingLogField("key", .string(TypingLogger.keyID(touch.key.kind))),
@@ -644,6 +687,7 @@ final class FullKeyboardEngine {
     func touchMoved(id: Int, to point: CGPoint, time: TimeInterval? = nil) {
         if moveTwoThumbSelection(id: id, to: point, time: time) { return }
         guard var touch = touches[id] else { return }
+        let previousMarkDirection = nineKeyMarkDirection(for: touch)
         touch.point = point
 
         // 1. Active long-press accent picker: horizontal drag selects the alternate character.
@@ -694,7 +738,7 @@ final class FullKeyboardEngine {
         // every other touch keeps its key through a few points of drift across the border so a
         // thumb roll does not type the neighbour.
         let borderCushion: CGFloat = touch.claimed ? letterReach : 4.0
-        if touch.key.character != nil, !touch.committed,
+        if touch.key.character != nil, !touch.committed, !isNineKeyMarkKey(touch.key),
            let under = layout.hitTest(point), under.character != nil, under.kind != touch.key.kind,
            Self.distance(from: point, to: touch.key.hitFrame) >= borderCushion {
             touch.claimed = false
@@ -705,21 +749,29 @@ final class FullKeyboardEngine {
             return
         }
         touches[id] = touch
+        let nextMarkDirection = nineKeyMarkDirection(for: touch)
+        if nextMarkDirection != previousMarkDirection {
+            if nextMarkDirection != nil { onSelectionStep?() }
+            onChange?()
+        }
     }
 
     /// Keeps a trackpad touch: once it `started`, a space or swiped word just typed is no
     /// longer the last thing typed. No haptic, as on Apple's.
     func trackpadUpdated(_ touch: ActiveTouch, id: Int, started: Bool = false) {
         touches[id] = touch
-        guard started else { return }
-        forgetTypingContext()
-        lastSpaceAt = nil
-        swipedWord = nil
+        if started {
+            _ = commitChineseComposition()
+            forgetTypingContext()
+            lastSpaceAt = nil
+            swipedWord = nil
+        }
     }
 
     /// The trackpad moved the cursor `offset` UTF-16 units: what the keys knew of the text
     /// by the old cursor no longer holds. No haptic per character, as on Apple's.
     func trackpadMovedCursor(by offset: Int) {
+        _ = commitChineseComposition()
         commitHangulComposition()
         forgetTypingContext()
         tokenTaps.removeAll()
@@ -747,7 +799,7 @@ final class FullKeyboardEngine {
             activeAccentTouchID = nil
             // Let go well below the held key, the callout closes with nothing typed, as Apple's
             // does (iOS 27.2: 55 pt down types, 60 pt cancels; any distance up types).
-            if point.y - menu.keyFrame.midY > Self.accentCancelDrop {
+            if menu.style != .cross, point.y - menu.keyFrame.midY > Self.accentCancelDrop {
                 typingLog?.ui("accent_cancel", [TypingLogField("id", .int(id))])
                 onChange?()
                 return
@@ -758,7 +810,7 @@ final class FullKeyboardEngine {
                     TypingLogField("index", .int(index)),
                     TypingLogField("chosen", .string(chosen)),
                 ])
-                commitAccentSelection(chosen)
+                commitAccentChoice(for: touch, menu: menu, index: index)
             }
             onChange?()
             return
@@ -766,7 +818,7 @@ final class FullKeyboardEngine {
 
         switch touch.key.kind {
         case .character:
-            if !touch.committed, !commitFlick(touch) {
+            if !touch.committed, !commitFlick(touch), !commitNineKeyMarkFlick(touch) {
                 commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
             }
         case .shift:
@@ -794,7 +846,13 @@ final class FullKeyboardEngine {
                 typeSpace(at: CGPoint(x: layout.unsplitX(touch.startPoint.x), y: touch.startPoint.y))
             }
         case .returnKey:
+            let confirmedChinese = commitChineseComposition()
             commitHangulComposition()
+            // Apple's nine-key turns return into 选定 while composing: it confirms the words and
+            // types no new line. Other layouts keep committing and moving to the next line.
+            if confirmedChinese, layout.letters == .t9, layout.layer == .letters {
+                break
+            }
             if target.enablesReturnKeyAutomatically == true && !target.hasText {
                 typingLog?.edit("return", [
                     TypingLogField("returnKeyType", .string(TypingLogTraits.name(target.returnKeyType ?? .default))),
@@ -824,9 +882,18 @@ final class FullKeyboardEngine {
         case .layerSwitch:
             layerSwitchEnded(touch, at: point)
         case .emoji:
+            _ = commitChineseComposition()
             onEmojiKey?()
+        case .languageSwitch:
+            // Committing first keeps the words in the language they were typed in.
+            _ = commitChineseComposition()
+            onLanguageSwipe?(1)
         case .dismiss:
             onDismissKey?()
+        case .chineseSeparator:
+            separateChineseSyllable()
+        case .chinesePinyinOptions:
+            if isChineseComposing { onChinesePinyinOptions?() }
         case .delete, .hex, .globe:
             break
         }
@@ -879,6 +946,7 @@ final class FullKeyboardEngine {
     /// keyboard does (black box, iOS 27.2), and the strip then offers what you typed
     /// (`offeringRevert`); Adaptive touch keeps the word's taps for that revert.
     func deleteBackward(takesSwipeBack: Bool = true, source: String = "key") {
+        if deleteChineseBackward() { return }
         if deleteHangulBackward() { return }
         if source == "key", undoRetroactiveRepairIfNeeded() { return }
         // The held space is a boundary question that deletes nothing: ask it before forgetting
@@ -916,6 +984,7 @@ final class FullKeyboardEngine {
     }
 
     func deleteWordBackward() {
+        _ = commitChineseComposition()
         commitHangulComposition()
         retroactiveRepair.clearTransient()
         forgetTypingContext()
@@ -955,6 +1024,17 @@ final class FullKeyboardEngine {
     /// `down`: where a tap's finger went down, for Adaptive touch (nil for a slide from shift).
     private func commitCharacter(_ key: KeyboardKey, at point: CGPoint, down: CGPoint? = nil) {
         guard let character = key.character else { return }
+        if let first = character.first, typeChinese(first) {
+            shift.didTypeOneShot()
+            return
+        }
+        if language == .chinese, layerState.layer == .letters {
+            // Chinese has no spelling autocorrect: punctuation goes in exactly as tapped.
+            shift.didType()
+            insert(character, source: "key", at: point)
+            logState("typed")
+            return
+        }
         if typeHangul(character) {
             shift.didTypeOneShot()
             return
@@ -1130,6 +1210,23 @@ final class FullKeyboardEngine {
         return taps.count == tokenTaps.count && !taps.isEmpty ? taps : nil
     }
 
+    private func commitAccentChoice(for touch: ActiveTouch, menu: AccentMenu, index: Int) {
+        let chosen = menu.options[index]
+        if menu.style == .cross,
+           let base = touch.key.character, base.count == 1, ("1"..."9").contains(base) {
+            if index == 0 {
+                commitCharacter(touch.key, at: touch.startPoint, down: touch.downPoint)
+            } else if base == "1" {
+                if chinese.isComposing { _ = commitChineseComposition() }
+                commitChineseMark(chosen)
+            } else if let letter = chosen.lowercased().first {
+                _ = typeChineseLetter(letter)
+            }
+            return
+        }
+        commitAccentSelection(chosen)
+    }
+
     private func commitAccentSelection(_ chosen: String) {
         spaceBeforeNextWord(chosen)
         if layerState.layer == .letters {
@@ -1142,6 +1239,10 @@ final class FullKeyboardEngine {
 
     /// `point` is where the space bar was tapped, as on the unsplit keyboard.
     private func typeSpace(at point: CGPoint? = nil) {
+        if commitChineseComposition() {
+            onChange?()
+            return
+        }
         commitHangulComposition()
         // Space never autocorrects a swiped word: it is a reading, not a typo.
         let afterSwipe = swipedWord != nil
@@ -1435,12 +1536,13 @@ final class FullKeyboardEngine {
             hexPlacement: hexPlacement,
             phoneSize: phoneSize,
             pad: pad,
-            numberRow: hasNumberRow,
+            numberRow: showsNumberRowBand,
             joinsUnfoldedKeyboard: joinsUnfoldedKeyboard,
             dvorakPunctuation: dvorakPunctuation,
             commaPeriodKeys: commaPeriodKeys,
             availableHeight: availableHeight
         )
+        chinese.setLayout(layout.language == .chinese && layout.letters == .t9 ? .t9 : .qwerty)
         autocorrect.setKeys(layout.language, letters: layout.letters)
         syncDecoderKeys()
         logState(cause)

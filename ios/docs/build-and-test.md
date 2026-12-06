@@ -15,6 +15,18 @@ The emoji index files are generated and committed: after changing
 `scripts/emoji-aliases-en.txt` or the sources, run `scripts/build-emoji-data.py`
 (it downloads the pinned Unicode and CLDR files, or reads them from `--sources`).
 
+The Chinese keyboard's Rime data (`RimeData/`, about 1.7 MB) is generated and committed:
+run `scripts/build-chinese-ime-data.py` after changing its schema or the Google Pinyin
+list. It downloads the pinned word list and `rime_deployer` 1.18.0, checks both SHA-256
+digests, precompiles `hex` and `hex_t9`, and writes the `VERSION` stamp that `PinyinEngine`
+checks against the linked librime. The schemas enable librime's user dictionary
+(`enable_user_dict: true`) for Learn how I type; the keyboard writes it under the App Group's
+`Library/Application Support/Rime`, never into the bundle. Rerun the script after a schema
+change so `RimeData/build` and `VERSION` match the new source. The Swift package is
+`ghostflyby/librime-xcframework` at `1.18.0-pack.0.0.0`; the app embeds `RimeDynamic` and
+the keyboard extension links its `RimeDynamicStub`. Licenses and the full third-party
+notices are in `ChineseIME-LICENSES/`.
+
 The cleanup tagger's model (`HEXKeyboard/CleanupTagger/HexCleanupTagger.mlpackage`,
 25 MB) is a GitHub release asset (`ios-model-cleanup-tagger-1`), not a git file.
 `fetch-cleanup-model.sh` downloads it and checks its SHA-256; Xcode Cloud runs it

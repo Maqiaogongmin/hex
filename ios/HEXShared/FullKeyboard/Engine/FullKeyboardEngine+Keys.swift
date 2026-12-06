@@ -66,6 +66,10 @@ extension FullKeyboardEngine {
     /// Dvorak punctuation keys' `<`, `>` and `:` with a shift you pressed (the docked iPad draws
     /// Apple's own pairs).
     func displayLabel(for key: KeyboardKey) -> String {
+        if layout.language == .chinese, layout.letters == .t9, layerState.layer == .letters,
+           let character = key.character, character.count == 1, ("1"..."9").contains(character) {
+            return key.subLabel ?? character
+        }
         guard let character = key.character else { return key.label }
         if typesFrenchApostrophe(character) { return SmartPunctuation.apostrophe }
         guard isUppercase, layerState.layer == .letters else { return character }
@@ -156,7 +160,9 @@ extension FullKeyboardEngine {
     /// The character key under `point` that a 123 or shift press types on letting go, or nil
     /// over any other key or off the keys.
     func slideTarget(for touch: ActiveTouch, at point: CGPoint) -> KeyboardKey? {
-        guard Self.slidesToType(touch), let under = layout.hitTest(point),
+        guard Self.slidesToType(touch),
+              hypot(point.x - touch.startPoint.x, point.y - touch.startPoint.y) >= Self.accentSlop,
+              let under = layout.hitTest(point),
               under.character != nil, under.kind != touch.key.kind else { return nil }
         return under
     }

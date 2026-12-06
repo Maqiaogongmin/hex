@@ -475,6 +475,9 @@ final class TypingLogger {
         case .hex: "hex"
         case .globe: "globe"
         case .emoji: "emoji"
+        case .languageSwitch: "language"
+        case .chineseSeparator: "separate"
+        case .chinesePinyinOptions: "pinyin"
         case .dismiss: "dismiss"
         }
     }

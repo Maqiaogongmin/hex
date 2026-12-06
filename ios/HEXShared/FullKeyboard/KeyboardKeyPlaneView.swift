@@ -83,7 +83,9 @@ final class KeyboardKeyPlaneView: UIView {
     /// The key area, and while you type the strip's lower half (`takesStripTouch(at:)`):
     /// this view lies over the strip, so it gets those touches before the suggestions.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        engine.layout.touchAreaFrame.contains(point) || engine.takesStripTouch(at: point)
+        // The Chinese candidate bar lies in the strip: let its buttons take those touches.
+        if engine.isChineseComposing, engine.layout.stripFrame.contains(point) { return false }
+        return engine.layout.touchAreaFrame.contains(point) || engine.takesStripTouch(at: point)
             || (engine.startsTwoThumbSelection && engine.layout.stripFrame.contains(point))
     }
 
@@ -153,8 +155,28 @@ final class KeyboardKeyPlaneView: UIView {
                     : LabelStyle.symbolOverrides[label] ?? LabelStyle.symbol
                 style = style.scaled(by: labelScale)
                 if let shown = style.shows { label = shown }
-                if !isLandscape, layout.layer == .letters, label.first?.isLetter == true {
+                if layout.letters == .t9, layout.layer == .letters, let subLabel = key.subLabel, !subLabel.isEmpty {
+                    // Nine-key: the letters are the key's face, centred and plain like Apple's
+                    // Chinese keyboard; the 1 key carries its marks and types no digit.
+                    let faceSize: CGFloat = subLabel.count > 2 ? 14.5 : 16.5
+                    drawText(
+                        subLabel,
+                        in: labelFrame,
+                        font: .systemFont(ofSize: faceSize, weight: .regular),
+                        color: palette.keyText
+                    )
+                } else if !isLandscape, layout.layer == .letters, label.first?.isLetter == true {
                     drawLetter(label, in: labelFrame, style: style, capital: isUpperLetter)
+                } else if let subLabel = key.subLabel, !subLabel.isEmpty {
+                    // Number pad: the digit over the letters it stands for, as Apple's draws it.
+                    drawText(label, in: labelFrame, font: style.font, color: palette.keyText, yOffset: -7)
+                    drawText(
+                        subLabel,
+                        in: labelFrame,
+                        font: .systemFont(ofSize: 9.5, weight: .semibold),
+                        color: palette.keyText.withAlphaComponent(0.75),
+                        yOffset: 11
+                    )
                 } else {
                     drawText(label, in: labelFrame, font: style.font, color: palette.keyText, yOffset: style.yOffset)
                 }
@@ -166,7 +188,7 @@ final class KeyboardKeyPlaneView: UIView {
                 drawText(
                     spaceLabel,
                     in: labelFrame,
-                    font: .systemFont(ofSize: isLandscape ? 13 : 14.5, weight: .regular),
+                    font: .systemFont(ofSize: isLandscape ? 13 : (layout.letters == .t9 ? 16 : 14.5), weight: .regular),
                     color: palette.keyTextMuted
                 )
             case .returnKey:
@@ -189,6 +211,16 @@ final class KeyboardKeyPlaneView: UIView {
                 }
                 context.fillKeycap(frame, fill: fill, shadow: palette.keyShadow, radius: radius)
                 guard showGlyphs() else { continue }
+                if layout.letters == .t9, layout.layer == .letters, engine.isChineseComposing {
+                    // Apple's nine-key confirms the composition with 选定 instead of a new line.
+                    drawText(
+                        "\u{9009}\u{5B9A}",
+                        in: labelFrame,
+                        font: .systemFont(ofSize: 16, weight: .regular),
+                        color: ink
+                    )
+                    continue
+                }
                 drawSymbol(
                     returnStyle.symbol,
                     in: labelFrame,
@@ -242,6 +274,37 @@ final class KeyboardKeyPlaneView: UIView {
                 context.fillKeycap(frame, fill: fill, shadow: palette.keyShadow, radius: radius)
                 guard showGlyphs() else { continue }
                 drawEmojiFace(in: labelFrame, diameter: isLandscape ? 18 : 19, context: context, keyFill: fill)
+            case .languageSwitch:
+                let lit = pressed.contains(.languageSwitch)
+                context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
+                guard showGlyphs() else { continue }
+                drawText(
+                    key.label,
+                    in: labelFrame,
+                    font: .systemFont(ofSize: isLandscape ? 13 : 16, weight: .regular),
+                    color: palette.keyText
+                )
+            case .chineseSeparator:
+                let lit = pressed.contains(key.kind)
+                context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
+                guard showGlyphs() else { continue }
+                let composing = engine.isChineseComposing
+                drawText(
+                    key.label,
+                    in: labelFrame,
+                    font: .systemFont(ofSize: 16, weight: .regular),
+                    color: composing ? palette.keyText : palette.keyText.withAlphaComponent(0.4)
+                )
+            case .chinesePinyinOptions:
+                let lit = pressed.contains(key.kind)
+                context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
+                guard showGlyphs() else { continue }
+                drawText(
+                    key.label,
+                    in: labelFrame,
+                    font: .systemFont(ofSize: 16, weight: .regular),
+                    color: palette.keyText
+                )
             case .dismiss:
                 let lit = pressed.contains(.dismiss)
                 context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
@@ -870,6 +933,7 @@ private final class GlyphFadeTicker: NSObject {
 final class KeyCalloutView: UIView {
     var palette = FullKeyboardPalette(isDark: false)
     private var balloon: KeyBalloon?
+    private var directional: ChineseInputController.NineKeyMarkPreview?
     private var label = ""
 
     override init(frame: CGRect) {
@@ -885,10 +949,19 @@ final class KeyCalloutView: UIView {
 
     func show(_ balloon: KeyBalloon?, label: String, style: KeyboardKeyPlaneView.LabelStyle? = nil) {
         let style = style ?? Self.letterStyle
-        guard balloon != self.balloon || label != self.label || style.size != labelStyle.size || style.yOffset != labelStyle.yOffset else { return }
+        guard balloon != self.balloon || directional != nil || label != self.label || style.size != labelStyle.size || style.yOffset != labelStyle.yOffset else { return }
         self.balloon = balloon
+        self.directional = nil
         self.label = label
         labelStyle = style
+        setNeedsDisplay()
+    }
+
+    func showDirectional(_ preview: ChineseInputController.NineKeyMarkPreview?) {
+        guard preview != directional || balloon != nil else { return }
+        balloon = nil
+        directional = preview
+        label = preview?.mark ?? ""
         setNeedsDisplay()
     }
 
@@ -914,7 +987,12 @@ final class KeyCalloutView: UIView {
     private(set) var labelStyle = KeyCalloutView.letterStyle
 
     override func draw(_ rect: CGRect) {
-        guard let balloon, let context = UIGraphicsGetCurrentContext() else { return }
+        guard let context = UIGraphicsGetCurrentContext() else { return }
+        if let directional {
+            drawDirectional(directional, in: context)
+            return
+        }
+        guard let balloon else { return }
         let path = Self.path(for: balloon)
         context.saveGState()
         context.setShadow(offset: CGSize(width: 0, height: 1), blur: 6, color: palette.bubbleShadow.cgColor)
@@ -951,6 +1029,111 @@ final class KeyCalloutView: UIView {
             at: CGPoint(x: balloon.bubble.midX - size.width / 2, y: balloon.bubble.midY - size.height / 2 + labelStyle.yOffset),
             withAttributes: attributes
         )
+    }
+
+    private func drawDirectional(_ preview: ChineseInputController.NineKeyMarkPreview, in context: CGContext) {
+        let (body, path) = Self.directionalGeometry(for: preview, in: bounds)
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 2), blur: 8, color: palette.bubbleShadow.cgColor)
+        context.addPath(path)
+        context.setFillColor(palette.bubbleFill.cgColor)
+        context.fillPath()
+        context.restoreGState()
+
+        if palette.theme == .automatic, palette.isDark {
+            context.saveGState()
+            context.addPath(path)
+            context.clip()
+            let colors = [palette.bubbleFill.cgColor, UIColor(white: 0.26, alpha: 1).cgColor, UIColor(white: 0.333, alpha: 1).cgColor] as CFArray
+            if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 0.5, 1]) {
+                context.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0, y: body.minY),
+                    end: CGPoint(x: 0, y: body.maxY),
+                    options: []
+                )
+            }
+            context.restoreGState()
+        }
+
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: 28, weight: .regular),
+            .foregroundColor: palette.keyText,
+        ]
+        let size = (preview.mark as NSString).size(withAttributes: attributes)
+        (preview.mark as NSString).draw(
+            at: CGPoint(x: body.midX - size.width / 2, y: body.midY - size.height / 2),
+            withAttributes: attributes
+        )
+    }
+
+    static func directionalGeometry(
+        for preview: ChineseInputController.NineKeyMarkPreview,
+        in bounds: CGRect
+    ) -> (body: CGRect, path: CGPath) {
+        let key = preview.keyFrame
+        let corner: CGFloat = 11
+        let arrowDepth: CGFloat = 12
+        let arrowHalfBase: CGFloat = 16
+        let tipRadius: CGFloat = 3
+        let margin: CGFloat = 4
+
+        let body: CGRect
+        switch preview.direction {
+        case .left:
+            let w = min(key.width, max(56, key.minX - arrowDepth + 6 - margin))
+            let h = key.height + 10
+            let x = max(margin, key.minX + 6 - arrowDepth - w)
+            body = CGRect(x: x, y: key.midY - h / 2, width: w, height: h)
+        case .right:
+            let w = key.width
+            let h = key.height + 10
+            let maxW = bounds.width > 0 ? max(56, bounds.width - margin - (key.maxX - 6 + arrowDepth)) : w
+            let finalW = min(w, maxW)
+            body = CGRect(x: key.maxX - 6 + arrowDepth, y: key.midY - h / 2, width: finalW, height: h)
+        case .up:
+            let w = key.width + 4
+            let h = key.height + 14
+            let x = bounds.width > 0 ? min(max(margin, key.midX - w / 2), bounds.width - margin - w) : key.midX - w / 2
+            body = CGRect(x: x, y: key.minY + 4 - arrowDepth - h, width: w, height: h)
+        case .down:
+            let w = key.width + 4
+            let h = key.height + 14
+            let x = bounds.width > 0 ? min(max(margin, key.midX - w / 2), bounds.width - margin - w) : key.midX - w / 2
+            body = CGRect(x: x, y: key.maxY - 4 + arrowDepth, width: w, height: h)
+        }
+
+        let path = CGMutablePath()
+        let minX = body.minX, maxX = body.maxX, minY = body.minY, maxY = body.maxY
+        let midX = body.midX, midY = body.midY
+
+        path.move(to: CGPoint(x: minX + corner, y: minY))
+        if preview.direction == .down {
+            path.addLine(to: CGPoint(x: midX - arrowHalfBase, y: minY))
+            path.addArc(tangent1End: CGPoint(x: midX, y: minY - arrowDepth), tangent2End: CGPoint(x: midX + arrowHalfBase, y: minY), radius: tipRadius)
+            path.addLine(to: CGPoint(x: midX + arrowHalfBase, y: minY))
+        }
+        path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: minY + corner), radius: corner)
+        if preview.direction == .left {
+            path.addLine(to: CGPoint(x: maxX, y: midY - arrowHalfBase))
+            path.addArc(tangent1End: CGPoint(x: maxX + arrowDepth, y: midY), tangent2End: CGPoint(x: maxX, y: midY + arrowHalfBase), radius: tipRadius)
+            path.addLine(to: CGPoint(x: maxX, y: midY + arrowHalfBase))
+        }
+        path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: maxX - corner, y: maxY), radius: corner)
+        if preview.direction == .up {
+            path.addLine(to: CGPoint(x: midX + arrowHalfBase, y: maxY))
+            path.addArc(tangent1End: CGPoint(x: midX, y: maxY + arrowDepth), tangent2End: CGPoint(x: midX - arrowHalfBase, y: maxY), radius: tipRadius)
+            path.addLine(to: CGPoint(x: midX - arrowHalfBase, y: maxY))
+        }
+        path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: minX, y: maxY - corner), radius: corner)
+        if preview.direction == .right {
+            path.addLine(to: CGPoint(x: minX, y: midY + arrowHalfBase))
+            path.addArc(tangent1End: CGPoint(x: minX - arrowDepth, y: midY), tangent2End: CGPoint(x: minX, y: midY - arrowHalfBase), radius: tipRadius)
+            path.addLine(to: CGPoint(x: minX, y: midY - arrowHalfBase))
+        }
+        path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: minX + corner, y: minY), radius: corner)
+        path.closeSubpath()
+        return (body, path)
     }
 
     /// The bubble: a rounded rectangle floating over the key (iOS 27), with no stem.

@@ -1176,6 +1176,8 @@ nonisolated extension KeyboardMetrics {
     /// the keyboard's top edge. Elsewhere the strip is Apple's bar and they centre in it.
     static let barTextAboveKeys: CGFloat = 26
     var stripTextCenter: CGFloat {
+        // Apple's Chinese nine-key: the words sit on the second line of its 93 pt bar.
+        if nineKeyBar { return 44 }
         if appleBar { return stripHeight - Self.appleBarTextAboveBottom }
         return stripHeight == Self.stripBarHeight ? stripHeight + stripBottom - Self.barTextAboveKeys : stripHeight / 2
     }
@@ -1184,7 +1186,8 @@ nonisolated extension KeyboardMetrics {
     /// words' line (not Apple's slot-wide 38 pt pill). Elsewhere the pill height.
     static let barChipHeight: CGFloat = 18
     var stripChipHeight: CGFloat {
-        !appleBar && stripHeight == Self.stripBarHeight ? Self.barChipHeight : stripPillHeight
+        if nineKeyBar { return Self.appleBubbleHeight }
+        return !appleBar && stripHeight == Self.stripBarHeight ? Self.barChipHeight : stripPillHeight
     }
 
     /// Apple's prediction bar, measured beside Hex on iOS 26.5 and 27.2 (iPhone 17 Pro, Air, 17 Pro

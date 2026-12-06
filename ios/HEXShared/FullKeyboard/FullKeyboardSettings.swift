@@ -36,6 +36,24 @@ nonisolated enum KoreanKeyboardExperiment {
     }
 }
 
+/// Settings › Labs › Chinese keyboard (拼音), read where the pure language helpers need
+/// it before a keyboard exists (Settings' Languages list, Automatic). Stored as
+/// `experiments.chineseKeyboard`, off by default like every experiment.
+nonisolated enum ChineseKeyboardExperiment {
+    static let key = "experiments.chineseKeyboard"
+
+    static var isEnabled: Bool {
+        UserDefaults(suiteName: KeyboardBridge.appGroup)?.bool(forKey: key) ?? false
+    }
+
+    /// The flag in a store a caller already owns (LanguageSettings' injected defaults), so a
+    /// test's own suite decides without touching the App Group.
+    static func isEnabled(in defaults: UserDefaults?) -> Bool {
+        guard let defaults else { return isEnabled }
+        return defaults.object(forKey: key) as? Bool ?? false
+    }
+}
+
 /// The full keyboard's switches in the shared App Group.
 ///
 /// Without Full Access an iPhone may not let the keyboard read the App Group (the simulator
@@ -82,6 +100,7 @@ struct FullKeyboardSettings {
         static let spatialAutocorrect = "experiments.spatialAutocorrect"
         static let germanSpatialAutocorrect = "experiments.germanSpatialAutocorrect"
         static let koreanKeyboard = KoreanKeyboardExperiment.key
+        static let chineseKeyboard = ChineseKeyboardExperiment.key
         static let keyPopups = "settings.keyboardKeyPopups"
         static let animateSuggestions = "settings.keyboardAnimateSuggestions"
         static let haptics = "settings.keyboardHaptics"
@@ -171,6 +190,12 @@ struct FullKeyboardSettings {
     var koreanKeyboard: Bool {
         get { defaults?.object(forKey: Key.koreanKeyboard) as? Bool ?? false }
         nonmutating set { defaults?.set(newValue, forKey: Key.koreanKeyboard) }
+    }
+
+    /// Settings › Labs › Chinese keyboard (拼音): the nine-key stage follows the 26-key one.
+    var chineseKeyboard: Bool {
+        get { defaults?.object(forKey: Key.chineseKeyboard) as? Bool ?? false }
+        nonmutating set { defaults?.set(newValue, forKey: Key.chineseKeyboard) }
     }
 
     /// The typing model the keyboard may read `language`'s taps with: its bundled model, with

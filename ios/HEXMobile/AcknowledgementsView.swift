@@ -140,6 +140,54 @@ struct AcknowledgementsView: View {
             Mozilla Public License 1.1 (github.com/sbosio/rla-es).
             """
         ),
+        Entry(
+            title: "Rime (librime)",
+            body: """
+            The Chinese keyboard composes pinyin with librime 1.18.0 from \
+            ghostflyby/librime-xcframework (github.com/ghostflyby/librime-xcframework).
+
+            BSD 3-Clause License
+
+            Copyright (c) 2026, librime-xcframework contributors
+            Copyright (c) 2014, RIME Developers
+            All rights reserved.
+
+            Redistribution and use in source and binary forms, with or without modification, \
+            are permitted provided that the following conditions are met: redistributions of \
+            source code must retain the above copyright notice, this list of conditions and the \
+            following disclaimer; redistributions in binary form must reproduce the above \
+            copyright notice, this list of conditions and the following disclaimer in the \
+            documentation and/or other materials provided with the distribution; neither the \
+            name of the copyright holder nor the names of its contributors may be used to \
+            endorse or promote products derived from this software without specific prior \
+            written permission.
+
+            THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND \
+            ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED \
+            WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE \
+            DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR \
+            ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES \
+            (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS \
+            OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY \
+            THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING \
+            NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN \
+            IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+            The complete notices for librime's statically linked dependencies are in the \
+            repository at ios/ChineseIME-LICENSES/ (third-party-notices.zip).
+            """
+        ),
+        Entry(
+            title: "Google Pinyin word list and VoiceKey",
+            body: """
+            The Chinese word list is libgooglepinyin's rawdict_utf16_65105_freq.txt from \
+            pkg-ime/libgooglepinyin, copyright 2008-2011 The Android Open Source Project and \
+            Weng Xuetian, licensed under the Apache License 2.0. The pinyin session and nine-key \
+            helpers are adapted from VoiceKey by J3n5en (github.com/J3n5en/voicekey), copyright \
+            2026 VoiceKey contributors, also under the Apache License 2.0. A copy of the license \
+            is in ios/ChineseIME-LICENSES/voicekey-LICENSE.txt.
+            """
+        ),
     ]
 
     /// The entries the app shows: Polish's once the keyboard bundles its model (`pl.hextm`).

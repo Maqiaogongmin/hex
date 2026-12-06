@@ -214,14 +214,19 @@ nonisolated struct AccentMenu: Equatable, Sendable {
     static let fixedPadding: CGFloat = 4
     static let fixedGap: CGFloat = 6
 
+    enum Style: Equatable, Sendable {
+        case standard
+        case fixed
+        case cross
+    }
+
     let keyFrame: CGRect
     let bubbleFrame: CGRect
-    /// Every option, row by row, left to right.
+    /// Every option, row by row, left to right (or center, left, up, right[, down] for `.cross`).
     let options: [String]
     let cellFrames: [CGRect]
     var selectedIndex: Int
-    /// Laid out by `buildFixed`, and drawn the skin-tone picker's way.
-    var fixedCells = false
+    var style: Style = .standard
 
     var selectedOption: String { options[selectedIndex] }
 
@@ -352,7 +357,55 @@ nonisolated struct AccentMenu: Equatable, Sendable {
             options: ordered,
             cellFrames: cells,
             selectedIndex: defaultIndex,
-            fixedCells: true
+            style: .fixed
+        )
+    }
+
+    static func buildCross(
+        for keyFrame: CGRect,
+        centerLabel: String,
+        directions: [String],
+        in layoutWidth: CGFloat,
+        horizontalInset: CGFloat = 0
+    ) -> AccentMenu {
+        let arms = Array(directions.prefix(4))
+        let maxW = max(keyFrame.width, min(keyFrame.width + 2, (layoutWidth - 2 * horizontalInset) / 3))
+        let desiredH = keyFrame.height + 5
+        let maxTopH = max(keyFrame.height, keyFrame.midY * 2 / 3)
+        let cellW = maxW
+        let cellH = min(desiredH, maxTopH)
+        let minCenterX = horizontalInset + cellW
+        let maxCenterX = max(minCenterX, layoutWidth - horizontalInset - 2 * cellW)
+        let centerX = max(minCenterX, min(maxCenterX, keyFrame.midX - cellW / 2))
+        let centerY = max(cellH, keyFrame.midY - cellH / 2)
+        let center = CGRect(x: centerX, y: centerY, width: cellW, height: cellH)
+
+        var options = [centerLabel]
+        var cells = [center]
+        if arms.count > 0 {
+            options.append(arms[0])
+            cells.append(CGRect(x: center.minX - cellW, y: center.minY, width: cellW, height: cellH))
+        }
+        if arms.count > 1 {
+            options.append(arms[1])
+            cells.append(CGRect(x: center.minX, y: center.minY - cellH, width: cellW, height: cellH))
+        }
+        if arms.count > 2 {
+            options.append(arms[2])
+            cells.append(CGRect(x: center.maxX, y: center.minY, width: cellW, height: cellH))
+        }
+        if arms.count > 3 {
+            options.append(arms[3])
+            cells.append(CGRect(x: center.minX, y: center.maxY, width: cellW, height: cellH))
+        }
+        let bounds = cells.dropFirst().reduce(center) { $0.union($1) }
+        return AccentMenu(
+            keyFrame: keyFrame,
+            bubbleFrame: bounds,
+            options: options,
+            cellFrames: cells,
+            selectedIndex: 0,
+            style: .cross
         )
     }
 
@@ -360,6 +413,18 @@ nonisolated struct AccentMenu: Equatable, Sendable {
     /// nearest row), then the nearest cell in that row.
     func index(for point: CGPoint) -> Int {
         guard !cellFrames.isEmpty else { return 0 }
+        if style == .cross {
+            let center = cellFrames[0]
+            if center.contains(point) { return 0 }
+            let dx = point.x - center.midX
+            let dy = point.y - center.midY
+            if abs(dx) >= abs(dy) {
+                if dx < 0 { return cellFrames.count > 1 ? 1 : 0 }
+                return cellFrames.count > 3 ? 3 : 0
+            }
+            if dy < 0 { return cellFrames.count > 2 ? 2 : 0 }
+            return cellFrames.count > 4 ? 4 : 0
+        }
         let rowTops = Array(Set(cellFrames.map(\.minY))).sorted()
         var rowY = rowTops[0]
         for top in rowTops where point.y >= top { rowY = top }
@@ -408,7 +473,16 @@ final class AccentCalloutView: UIView {
 
     override func draw(_ rect: CGRect) {
         guard let menu, let context = UIGraphicsGetCurrentContext() else { return }
-        if menu.fixedCells { return drawFixed(menu, in: context) }
+        switch menu.style {
+        case .fixed:
+            drawFixed(menu, in: context)
+            return
+        case .cross:
+            drawCross(menu, in: context)
+            return
+        case .standard:
+            break
+        }
         let pill = UIBezierPath(roundedRect: menu.bubbleFrame, cornerRadius: AccentMenu.cornerRadius)
 
         context.saveGState()
@@ -450,6 +524,94 @@ final class AccentCalloutView: UIView {
                 context.restoreGState()
             }
             let attributes: [NSAttributedString.Key: Any] = [.font: Self.font, .foregroundColor: palette.keyText]
+            let size = (option as NSString).size(withAttributes: attributes)
+            (option as NSString).draw(
+                at: CGPoint(x: cell.midX - size.width / 2, y: cell.midY - size.height / 2),
+                withAttributes: attributes
+            )
+        }
+    }
+
+    private func drawCross(_ menu: AccentMenu, in context: CGContext) {
+        guard menu.cellFrames.count >= 4 else { return }
+        let c = menu.cellFrames[0]
+        let l = menu.cellFrames[1]
+        let t = menu.cellFrames[2]
+        let r = menu.cellFrames[3]
+        let b = menu.cellFrames.count > 4 ? menu.cellFrames[4] : nil
+        let radius = min(10, min(c.width, c.height) / 3)
+
+        let shape = CGMutablePath()
+        shape.move(to: CGPoint(x: t.midX, y: t.minY))
+        shape.addArc(tangent1End: CGPoint(x: t.maxX, y: t.minY), tangent2End: CGPoint(x: t.maxX, y: c.minY), radius: radius)
+        shape.addLine(to: CGPoint(x: c.maxX, y: c.minY))
+        shape.addArc(tangent1End: CGPoint(x: r.maxX, y: r.minY), tangent2End: CGPoint(x: r.maxX, y: r.maxY), radius: radius)
+        if let b {
+            shape.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: c.maxX, y: c.maxY), radius: radius)
+            shape.addLine(to: CGPoint(x: c.maxX, y: c.maxY))
+            shape.addArc(tangent1End: CGPoint(x: b.maxX, y: b.maxY), tangent2End: CGPoint(x: b.minX, y: b.maxY), radius: radius)
+            shape.addArc(tangent1End: CGPoint(x: b.minX, y: b.maxY), tangent2End: CGPoint(x: c.minX, y: c.maxY), radius: radius)
+            shape.addLine(to: CGPoint(x: c.minX, y: c.maxY))
+            shape.addArc(tangent1End: CGPoint(x: l.minX, y: l.maxY), tangent2End: CGPoint(x: l.minX, y: l.minY), radius: radius)
+        } else {
+            shape.addArc(tangent1End: CGPoint(x: r.maxX, y: r.maxY), tangent2End: CGPoint(x: l.minX, y: l.maxY), radius: radius)
+            shape.addArc(tangent1End: CGPoint(x: l.minX, y: l.maxY), tangent2End: CGPoint(x: l.minX, y: l.minY), radius: radius)
+        }
+        shape.addArc(tangent1End: CGPoint(x: l.minX, y: l.minY), tangent2End: CGPoint(x: c.minX, y: c.minY), radius: radius)
+        shape.addLine(to: CGPoint(x: c.minX, y: c.minY))
+        shape.addArc(tangent1End: CGPoint(x: t.minX, y: t.minY), tangent2End: CGPoint(x: t.midX, y: t.minY), radius: radius)
+        shape.closeSubpath()
+
+        context.saveGState()
+        context.setShadow(offset: CGSize(width: 0, height: 2), blur: 10, color: palette.popupShadow.cgColor)
+        context.addPath(shape)
+        context.setFillColor(palette.bubbleFill.cgColor)
+        context.fillPath()
+        context.restoreGState()
+
+        context.saveGState()
+        context.addPath(shape)
+        context.clip()
+
+        let shade = UIColor(white: 0, alpha: palette.isDark ? 0.16 : 0.05).cgColor
+        let clear = UIColor.clear.cgColor
+        if let gradient = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: [shade, clear] as CFArray, locations: [0, 1]) {
+            let armStartsAndEnds: [(Int, CGPoint, CGPoint)] = [
+                (1, CGPoint(x: l.maxX, y: l.midY), CGPoint(x: l.minX, y: l.midY)),
+                (2, CGPoint(x: t.midX, y: t.maxY), CGPoint(x: t.midX, y: t.minY)),
+                (3, CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY)),
+            ] + (b.map { [(4, CGPoint(x: $0.midX, y: $0.minY), CGPoint(x: $0.midX, y: $0.maxY))] } ?? [])
+            for (idx, start, end) in armStartsAndEnds where idx != menu.selectedIndex {
+                context.saveGState()
+                context.clip(to: menu.cellFrames[idx])
+                context.drawLinearGradient(gradient, start: start, end: end, options: [])
+                context.restoreGState()
+            }
+        }
+
+        if menu.cellFrames.indices.contains(menu.selectedIndex) {
+            context.setFillColor(palette.accentSelectFill.cgColor)
+            context.fill(menu.cellFrames[menu.selectedIndex])
+        }
+
+        context.restoreGState()
+
+        let scale = max(1, traitCollection.displayScale)
+        context.saveGState()
+        context.addPath(shape)
+        context.setLineWidth(1 / scale)
+        context.setStrokeColor(palette.popupBorder.cgColor)
+        context.strokePath()
+        context.restoreGState()
+
+        for (idx, option) in menu.options.enumerated() {
+            let cell = menu.cellFrames[idx]
+            let font: UIFont = if idx == 0 {
+                .systemFont(ofSize: option.count > 3 ? 16 : 17, weight: .regular)
+            } else {
+                .systemFont(ofSize: 21.5, weight: .regular)
+            }
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: palette.keyText]
             let size = (option as NSString).size(withAttributes: attributes)
             (option as NSString).draw(
                 at: CGPoint(x: cell.midX - size.width / 2, y: cell.midY - size.height / 2),

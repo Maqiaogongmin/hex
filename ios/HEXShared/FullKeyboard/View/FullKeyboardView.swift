@@ -34,6 +34,14 @@ final class FullKeyboardView: UIView {
     var onReturnKey: (() -> Void)?
 
     let stripView = KeyboardStripView()
+    /// The pinyin candidates while Chinese is composing; it takes the strip's place.
+    let chineseBar = ChineseCandidateBarView()
+    private(set) var chineseCandidatesPanel: ChineseCandidatePanelView?
+    private var chineseCandidatesLoaded = 0
+    private var chineseCandidatesExhausted = false
+    /// The strip hid for the Chinese bar, and whether the bar owns it now.
+    private var chineseTookStrip = false
+    private var stripWasHiddenBeforeChinese = false
     /// The strip's two-thumb selection: the range, then its actions (Settings › Labs).
     let selectionStrip = TrackpadSelectionStripView()
     /// The keys' touch surface; tests feed it touch samples.
@@ -181,6 +189,7 @@ final class FullKeyboardView: UIView {
         backgroundColor = .clear
 
         addSubview(stripView)
+        addSubview(chineseBar)
         addSubview(plane)
         addSubview(selectionStrip)
         addSubview(hexKey)
@@ -235,6 +244,32 @@ final class FullKeyboardView: UIView {
             self.inputModeListTouch.forward(chip, with: event, to: controller, alwaysHoldsBackTap: true)
         }
         selectionStrip.onAction = { [weak self] action in self?.selectionAction(action) }
+        chineseBar.onSelect = { [weak self] index in
+            guard let self else { return }
+            self.keyFeedback()
+            _ = self.engine.selectChineseCandidate(absolute: index)
+        }
+        chineseBar.onSelectEmoji = { [weak self] emoji in
+            guard let self else { return }
+            self.keyFeedback()
+            self.engine.commitChineseEmoji(emoji)
+            self.recordEmojiUse(emoji)
+        }
+        chineseBar.onPickPinyin = { [weak self] pinyin in
+            guard let self else { return }
+            self.engine.pickChinesePinyin(pinyin)
+        }
+        chineseBar.onToggleExpand = { [weak self] in
+            guard let self else { return }
+            self.keyFeedback()
+            self.setChineseCandidatesExpanded(self.chineseCandidatesPanel == nil)
+        }
+        engine.onChinesePinyinOptions = { [weak self] in
+            guard let self else { return }
+            self.keyFeedback()
+            self.setChineseCandidatesExpanded(false)
+            self.chineseBar.togglePinyinOptions()
+        }
 
         globeButton.accessibilityLabel = String(localized: "Next keyboard")
         globeButton.isAccessibilityElement = true
@@ -378,7 +413,9 @@ final class FullKeyboardView: UIView {
     /// The strip and the keys, without the lift.
     private var keysHeight: CGFloat {
         KeyboardLayout.height(
-            for: orientation, posture: engine.posture, phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.hasNumberRow
+            for: orientation, innerWidth: bounds.width > 0 ? bounds.width : nil, posture: engine.posture,
+            phoneSize: engine.phoneSize, pad: engine.pad, numberRow: engine.showsNumberRowBand,
+            nineKey: engine.isChineseNineKey
         )
     }
 
@@ -532,6 +569,7 @@ final class FullKeyboardView: UIView {
             hostController?.primaryLanguage = identifier
         }
         guard list != languages || engine.language != list.current || engine.letterLayout != letters else { return }
+        let numberRowBand = engine.showsNumberRowBand
         languages = list
         engine.switchesLanguage = list.switches
         engine.layoutLanguage = list.layout == list.current ? nil : list.layout
@@ -541,6 +579,8 @@ final class FullKeyboardView: UIView {
         syncSpatialAutocorrect()
         refreshSpaceLabel()
         syncSwipeTyping()
+        // Nine-key has no number row, so Chinese on a keyboard with one is a shorter keyboard.
+        if numberRowBand != engine.showsNumberRowBand { onPreferredHeightChange?() }
         setNeedsLayout()
     }
 
@@ -551,6 +591,8 @@ final class FullKeyboardView: UIView {
     func switchLanguage(by step: Int) {
         guard languages.switches, languageOverride == nil else { return }
         let next = languages.switched(by: step)
+        // Changing the keyboard's language is an explicit action: confirm the pinyin first.
+        _ = engine.commitChineseComposition()
         typingLog?.ui("keyboard_language", [TypingLogField("language", .string(next.rawValue))])
         switchedLanguage = next
         languageSettings.currentKeyboardLanguage = next
@@ -562,8 +604,12 @@ final class FullKeyboardView: UIView {
     }
 
     /// With two or more languages the space bar names the keyboard's; otherwise, with Full
-    /// Access, the dictation language's.
+    /// Access, the dictation language's. Chinese's nine-key keeps Apple's 空格/选词 there.
     private func refreshSpaceLabel() {
+        if engine.isChineseNineKey {
+            plane.spaceLabel = engine.isChineseComposing ? "\u{9009}\u{8BCD}" : "\u{7A7A}\u{683C}"
+            return
+        }
         plane.spaceLabel = languages.spaceLabel ?? (model.hasFullAccess ? model.languageSummary : nil)
     }
 
@@ -837,6 +883,25 @@ final class FullKeyboardView: UIView {
                 : CGRect(x: bar.minX, y: bar.minY, width: hex.hitFrame.minX - bar.minX, height: bar.height)
         }
         stripView.barTouchFrame = bar.offsetBy(dx: -layout.stripFrame.minX, dy: -layout.stripFrame.minY)
+        let chineseBarFrame = bar.offsetBy(dx: 0, dy: lift)
+        let twoLineBar = layout.metrics.nineKeyBar
+        chineseBar.frame = chineseBarFrame
+        chineseBar.textCenterY = layout.stripFrame.minY + layout.metrics.stripTextCenter
+        chineseBar.isTwoLine = twoLineBar
+        if let panel = chineseCandidatesPanel {
+            let panelX = layout.horizontalInset
+            let panelWidth = bounds.width - 2 * layout.horizontalInset
+            let top = chineseBarFrame.minY + chineseBar.candidateRowTop
+            panel.showsCollapseButton = twoLineBar
+            if twoLineBar, let hex = layout.key(.hex), hex.row < 0 {
+                panel.topRowReservedLeading = layout.hexOnLeading ? max(0, hex.hitFrame.maxX - panelX) : 0
+                panel.topRowReservedTrailing = layout.hexOnLeading ? 0 : max(0, panelX + panelWidth - hex.hitFrame.minX)
+            } else {
+                panel.topRowReservedLeading = 0
+                panel.topRowReservedTrailing = 0
+            }
+            panel.frame = CGRect(x: panelX, y: top, width: panelWidth, height: max(0, bounds.height - top))
+        }
 
         hexKey.cornerRadius = layout.metrics.cornerRadius
         if let hex = layout.key(.hex) {
@@ -886,6 +951,8 @@ final class FullKeyboardView: UIView {
         didApplyPalette = true
         palette = next
         stripView.palette = next
+        chineseBar.palette = next
+        chineseCandidatesPanel?.palette = next
         selectionStrip.palette = next
         plane.palette = next
         callout.palette = next
@@ -989,6 +1056,112 @@ final class FullKeyboardView: UIView {
             fullAccessHint: showsFullAccessHint && !model.hasFullAccess,
             notice: dictationBlockNotice ?? allowPasteNotice ?? vocabularyNotice ?? stoppedNotice ?? translationNotice ?? modelNotice
         )
+        refreshChineseBar()
+    }
+
+    /// The Chinese candidate bar takes the strip while pinyin composes, and stays hidden otherwise
+    /// (unless the data failed to load and the bar has one line to say so).
+    private func refreshChineseBar() {
+        if engine.isChineseNineKey { refreshSpaceLabel() }
+        let selection = engine.selectionPresentation
+        let composing = engine.isChineseComposing
+            && selection == nil && emojiPanel == nil && !showsRecording
+        let error = engine.language == .chinese ? engine.chinese.errorDescription : nil
+        let shows = composing || (error != nil && selection == nil && emojiPanel == nil && !showsRecording)
+        if shows != chineseTookStrip {
+            chineseTookStrip = shows
+            if shows {
+                stripWasHiddenBeforeChinese = stripView.isHidden
+                stripView.isHidden = true
+            } else {
+                stripView.isHidden = stripWasHiddenBeforeChinese || selection != nil || emojiPanel != nil || showsRecording
+            }
+        }
+        chineseBar.isHidden = !shows
+        guard shows else {
+            chineseBar.closePinyinOptions()
+            setChineseCandidatesExpanded(false)
+            return
+        }
+        if let error {
+            setChineseCandidatesExpanded(false)
+            chineseBar.reload(preedit: error, candidates: [])
+        } else {
+            let barCandidates = engine.chinese.candidates(from: 0, limit: 30)
+            let texts = (barCandidates.isEmpty ? engine.chinese.candidates : barCandidates).map(\.text)
+            chineseBar.reload(
+                preedit: engine.chinese.preedit,
+                candidates: texts,
+                pinyinOptions: engine.chinese.pinyinOptions,
+                emojiSuggestions: chineseEmojiSuggestions(for: texts)
+            )
+            if chineseCandidatesPanel != nil {
+                if texts.isEmpty {
+                    setChineseCandidatesExpanded(false)
+                } else {
+                    reloadExpandedChineseCandidates(reset: true)
+                }
+            }
+        }
+    }
+
+    func setChineseCandidatesExpanded(_ expanded: Bool) {
+        if expanded {
+            guard chineseCandidatesPanel == nil, engine.isChineseComposing else { return }
+            chineseBar.closePinyinOptions()
+            let panel = ChineseCandidatePanelView()
+            panel.palette = palette
+            panel.onSelect = { [weak self] index in
+                guard let self else { return }
+                self.keyFeedback()
+                _ = self.engine.selectChineseCandidate(absolute: index)
+            }
+            panel.onCollapse = { [weak self] in
+                guard let self else { return }
+                self.keyFeedback()
+                self.setChineseCandidatesExpanded(false)
+            }
+            panel.onLoadMore = { [weak self] in
+                self?.loadMoreExpandedChineseCandidates()
+            }
+            insertSubview(panel, aboveSubview: plane)
+            chineseCandidatesPanel = panel
+            chineseBar.isExpanded = true
+            plane.isHidden = true
+            reloadExpandedChineseCandidates(reset: true)
+            setNeedsLayout()
+        } else {
+            guard let panel = chineseCandidatesPanel else { return }
+            panel.removeFromSuperview()
+            chineseCandidatesPanel = nil
+            chineseCandidatesLoaded = 0
+            chineseCandidatesExhausted = false
+            chineseBar.isExpanded = false
+            plane.isHidden = emojiPanel != nil
+            setNeedsLayout()
+        }
+    }
+
+    private func reloadExpandedChineseCandidates(reset: Bool) {
+        guard let panel = chineseCandidatesPanel else { return }
+        let batch = 60
+        let list = engine.chinese.candidates(from: 0, limit: batch).map(\.text)
+        chineseCandidatesLoaded = list.count
+        chineseCandidatesExhausted = list.count < batch
+        panel.reload(candidates: list, resetScroll: reset)
+    }
+
+    private func loadMoreExpandedChineseCandidates() {
+        guard let panel = chineseCandidatesPanel, !chineseCandidatesExhausted else { return }
+        let batch = 60
+        let more = engine.chinese.candidates(from: chineseCandidatesLoaded, limit: batch).map(\.text)
+        if more.isEmpty {
+            chineseCandidatesExhausted = true
+            return
+        }
+        chineseCandidatesLoaded += more.count
+        chineseCandidatesExhausted = more.count < batch
+        panel.append(candidates: more)
     }
 
     /// Why the Hex key can't dictate here, from iOS 26 (`KeyboardDictationBlock`): one line, Open
@@ -1103,6 +1276,11 @@ final class FullKeyboardView: UIView {
             return
         }
         accentCallout.show(nil)
+        if let markPreview = engine.nineKeyMarkPreview {
+            endCalloutLinger()
+            callout.showDirectional(markPreview)
+            return
+        }
         let layout = engine.layout
         if engine.showsKeyPopups, let key = engine.previewKey, let balloon = layout.balloon(for: key) {
             endCalloutLinger()
@@ -1221,6 +1399,7 @@ final class FullKeyboardView: UIView {
         let m = engine.layout.metrics
         let bar = CGRect(x: 0, y: appliedLift, width: bounds.width, height: m.stripTop + m.stripHeight)
         guard bar.contains(point), !showsRecording, emojiPanel == nil, styleMenu == nil,
+              !chineseTookStrip, chineseCandidatesPanel == nil,
               !(showsFullAccessHint && !model.hasFullAccess), vocabularyNotice == nil, stoppedNotice == nil, translationNotice == nil,
               modelNotice == nil
         else { return false }

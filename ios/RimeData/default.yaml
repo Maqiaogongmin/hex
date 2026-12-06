@@ -1,0 +1,4 @@
+config_version: "1"
+schema_list:
+  - schema: hex
+  - schema: hex_t9

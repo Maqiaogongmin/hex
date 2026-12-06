@@ -34,7 +34,7 @@ EMOJI_TEST_SHA256 = "8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57
 CLDR_TAG = "release-49"
 CLDR_BASE = f"https://raw.githubusercontent.com/unicode-org/cldr/{CLDR_TAG}/common"
 # Hex's keyboard layouts; CLDR files Norwegian Bokmål under "no".
-LANGUAGES = {"en": "en", "nb": "no", "es": "es", "de": "de"}
+LANGUAGES = {"en": "en", "nb": "no", "es": "es", "de": "de", "zh": "zh"}
 HERE = pathlib.Path(__file__).resolve().parent
 
 # The panel's categories, in the order its bar shows them.
@@ -71,6 +71,10 @@ STOP = set(STOPWORDS)
 def fold(text):
     text = unicodedata.normalize("NFD", text.replace("’", "'"))
     return "".join(c for c in text if not unicodedata.combining(c)).lower()
+
+
+def is_cjk(text):
+    return any("\u4e00" <= c <= "\u9fff" for c in text)
 
 
 def words(text):
@@ -189,7 +193,7 @@ class Index:
         for part in parts:
             if part not in self.search_names[entry]:
                 self.search_names[entry].append(part)
-        content = [p for p in parts if p not in STOP and len(p) >= 2]
+        content = [p for p in parts if p not in STOP and (len(p) >= 2 or is_cjk(p))]
         # A one-word name ("pizza") is the strongest match there is.
         weight = 1.0 if len(content) <= 1 else 0.75
         if len(content) == 1:
@@ -204,7 +208,7 @@ class Index:
         for part in parts:
             if part not in self.search_keywords[entry] and part not in self.search_names[entry]:
                 self.search_keywords[entry].append(part)
-        content = [p for p in parts if p not in STOP and len(p) >= 2]
+        content = [p for p in parts if p not in STOP and (len(p) >= 2 or is_cjk(p))]
         if len(parts) > 1:
             if len(parts) <= 4:
                 self._add(self.phrases, " ".join(parts), entry, 0.85 * scale)
@@ -252,13 +256,27 @@ def main():
     bases = parse_emoji(test)
     ordered = [b for _, b in sorted(enumerate(bases), key=lambda item: (CATEGORIES[item[1][1]], item[0]))]
     position = {to_string(b[0]): i for i, b in enumerate(ordered)}
+    position_plain = {to_string(b[0]).replace("\uFE0F", ""): i for i, b in enumerate(ordered)}
     tables = {lang: annotations(ann[lang], der[lang]) for lang in LANGUAGES}
-    aliases = []
+    aliases_by_lang = {}
     if not args.no_aliases:
-        for raw in (HERE / "emoji-aliases-en.txt").read_text(encoding="utf-8").splitlines():
-            if raw and not raw.startswith("#"):
-                word, targets = raw.split("\t")
-                aliases.append((word, [position[e] for e in targets.split(" ") if e in position]))
+        for lang in LANGUAGES:
+            alias_path = HERE / f"emoji-aliases-{lang}.txt"
+            if not alias_path.exists():
+                continue
+            entries_list = []
+            for raw in alias_path.read_text(encoding="utf-8").splitlines():
+                if raw and not raw.startswith("#"):
+                    word, targets = raw.split("\t")
+                    resolved = []
+                    for e in targets.split(" "):
+                        idx = position.get(e)
+                        if idx is None:
+                            idx = position_plain.get(e.replace("\uFE0F", ""))
+                        if idx is not None:
+                            resolved.append(idx)
+                    entries_list.append((word, resolved))
+            aliases_by_lang[lang] = entries_list
 
     families = {}
     for lang in LANGUAGES:
@@ -280,8 +298,8 @@ def main():
                 index.name(name, i, scale)
                 for keyword in keywords:
                     index.keyword(keyword, i, scale)
-        if langs[-1] == "en":
-            for word, entries in aliases:
+        for source in langs:
+            for word, entries in aliases_by_lang.get(source, []):
                 index.alias(word, entries)
 
         lines = [

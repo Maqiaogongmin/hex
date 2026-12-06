@@ -9,6 +9,9 @@ packages:
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
     exactVersion: 0.15.5
+  Librime:
+    url: https://github.com/ghostflyby/librime-xcframework.git
+    exactVersion: 1.18.0-pack.0.0.0
 settings:
   base:
     DEVELOPMENT_TEAM: 5NZ4Q7NXJ4
@@ -26,8 +29,15 @@ targets:
       - HEXActivity
       - path: ../app/AppIcon.icon
         buildPhase: resources
+      - path: RimeData
+        type: folder
+        buildPhase: resources
     dependencies:
       - package: FluidAudio
+      - package: Librime
+        product: Rime
+      - package: Librime
+        product: RimeDynamic
       - target: HEXKeyboard
         embed: true
       - target: HEXWidgets
@@ -112,9 +122,16 @@ targets:
       # The app's String Catalog, so the keyboard's words (the Hex key menu first) follow
       # the iPhone's language where Hex is translated.
       - HEXMobile/Localizable.xcstrings
+      - path: RimeData
+        type: folder
+        buildPhase: resources
     dependencies:
       # Dictation › Speech model in keyboard: Parakeet in the keyboard (KeyboardParakeet).
       - package: FluidAudio
+      - package: Librime
+        product: Rime
+      - package: Librime
+        product: RimeDynamicStub
     info:
       path: HEXKeyboard/Info.plist
       properties:
@@ -185,8 +202,15 @@ targets:
       - path: ../src/dictation/cleanup/v2/fixtures
         type: folder
         buildPhase: resources
+      - path: RimeData
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: HEXMobile
+      - package: Librime
+        product: Rime
+      - package: Librime
+        product: RimeDynamicStub
     settings:
       base:
         BUNDLE_LOADER: $(TEST_HOST)

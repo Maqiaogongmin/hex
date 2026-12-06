@@ -251,3 +251,21 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Chinese keyboard (librime, Google Pinyin, VoiceKey)
+
+Hex's Chinese keyboard, while Settings › Labs › Chinese keyboard is on, links librime
+1.18.0 from `ghostflyby/librime-xcframework` (BSD 3-Clause; the app embeds `RimeDynamic`,
+the keyboard extension links `RimeDynamicStub`). Librime's statically linked dependencies
+carry their own licenses; the complete notices are vendored in
+`ios/ChineseIME-LICENSES/librime-third-party-notices.zip`, with the wrapper's license in
+`ios/ChineseIME-LICENSES/librime-LICENSE.txt` and the overview in
+`ios/ChineseIME-LICENSES/librime-THIRD_PARTY_NOTICES.md`.
+
+The committed `ios/RimeData/` is compiled from the Google Pinyin word list
+`rawdict_utf16_65105_freq.txt` in `pkg-ime/libgooglepinyin`, copyright 2008-2011 The
+Android Open Source Project and Weng Xuetian, Apache License 2.0
+(`ios/ChineseIME-LICENSES/googlepinyin-copyright.txt`). The pinyin session and nine-key
+helpers are adapted from `J3n5en/voicekey`, copyright 2026 VoiceKey contributors, Apache
+License 2.0 (`ios/ChineseIME-LICENSES/voicekey-LICENSE.txt`), whose full license text is
+the Apache License, Version 2.0 reproduced there.

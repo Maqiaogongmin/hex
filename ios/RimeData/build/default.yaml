@@ -1,0 +1,9 @@
+__build_info:
+  rime_version: 1.18.0
+  timestamps:
+    default: 1796537079
+    default.custom: 0
+config_version: 1
+schema_list:
+  - schema: hex
+  - schema: hex_t9

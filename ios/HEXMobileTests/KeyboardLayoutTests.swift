@@ -119,7 +119,9 @@ final class KeyboardLayoutTests: XCTestCase {
         }
         for layout in everyPortraitLayout() + landscapeLayouts() + duoLayouts() {
             XCTAssertEqual(layout.stripFrame.height, layout.metrics.stripHeight, describe(layout))
-            XCTAssertTrue([38, 32, 42, 44].contains(layout.stripFrame.height), describe(layout))
+            // Nine-key's two-line bar is taller than any prediction bar (`nineKeyBar`).
+            let stripHeights: [CGFloat] = layout.metrics.nineKeyBar ? [66] : [38, 32, 42, 44]
+            XCTAssertTrue(stripHeights.contains(layout.stripFrame.height), describe(layout))
             let rowOneTop = layout.keys.filter { $0.row == 0 }.map(\.frame.minY).min()
             XCTAssertEqual(rowOneTop ?? -1, layout.metrics.stripArea, accuracy: 0.001, describe(layout))
         }
@@ -477,7 +479,9 @@ final class KeyboardLayoutTests: XCTestCase {
             }
             // Apple's emoji key on row 4 takes only the middle of its keycap; the rest of its
             // slot types nothing (`testEmojiKeyTakesOnlyTheMiddleOfItsKeycapAsApplesDoes`).
-            let emoji = layout.key(.emoji).flatMap { $0.row == 3 && layout.metrics.keyHeight >= 40 ? $0 : nil }
+            let emoji = layout.key(.emoji).flatMap {
+                $0.row == 3 && layout.metrics.keyHeight >= 40 && layout.letters != .t9 ? $0 : nil
+            }
             var emojiSlot: CGRect?
             var rowTop = area.minY
             for row in 0..<4 {
@@ -494,7 +498,15 @@ final class KeyboardLayoutTests: XCTestCase {
                     rowTop = targets[0].maxY
                     continue
                 }
-                let targets = keys.map(\.hitFrame)
+                var targets = keys.map(\.hitFrame)
+                // A key from an earlier row that reaches into this one (nine-key's tall 选定).
+                if row > 0 {
+                    let spanning = layout.keys
+                        .filter { $0.row < row && $0.hitFrame.minY < rowTop + 0.5 && $0.hitFrame.maxY > rowTop + 0.5 }
+                        .map { CGRect(x: $0.hitFrame.minX, y: rowTop, width: $0.hitFrame.width, height: $0.hitFrame.maxY - rowTop) }
+                    targets.append(contentsOf: spanning)
+                    targets.sort { $0.minX < $1.minX }
+                }
                 XCTAssertEqual(targets.first?.minX, 0, describe(layout))
                 XCTAssertEqual(targets.last?.maxX, layout.width, describe(layout))
                 for target in targets {
@@ -835,6 +847,7 @@ final class KeyboardLayoutTests: XCTestCase {
             .hungarian: [.own, .qwerty],
             .dutch: [.qwerty, .azerty, .qwertz],
             .korean: [.own],
+            .chinese: [.qwerty, .t9],
         ]
         for language in KeyboardLanguage.allCases {
             XCTAssertEqual(language.letterLayouts, offered[language], "\(language)")
@@ -867,7 +880,7 @@ final class KeyboardLayoutTests: XCTestCase {
         ]
         for language in KeyboardLanguage.allCases where !language.typesOnCzechKeys {
             // Each French keyboard's own layout is Apple's "– French" one, with the apostrophe key.
-            for letters in language.letterLayouts where letters != .own && letters != .dvorak && !(language.isFrench && letters == language.defaultLetterLayout) {
+            for letters in language.letterLayouts where letters != .own && letters != .dvorak && letters != .t9 && !(language.isFrench && letters == language.defaultLetterLayout) {
                 let layout = KeyboardLayout(width: 402, language: language, letters: letters)
                 for row in 0..<3 {
                     XCTAssertEqual(self.letters(layout, row: row).joined(), plain[letters]?[row], "\(language) \(letters) row \(row + 1)")
@@ -3026,7 +3039,7 @@ final class KeyboardLayoutTests: XCTestCase {
             }
             for language in KeyboardLanguage.allCases {
                 pair { KeyboardLayout(width: width, layer: $1, language: language, numberRow: $0) }
-                for letters in language.letterLayouts.dropFirst() {
+                for letters in language.letterLayouts.dropFirst() where letters != KeyboardLetterLayout.t9 {
                     pair { KeyboardLayout(width: width, layer: $1, language: language, letters: letters, numberRow: $0) }
                 }
             }

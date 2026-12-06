@@ -27,6 +27,13 @@ struct FullKeyboardSnapshotStage: View {
             )
     }
 
+    /// The letters the scene draws (`--keyboard-letters`), the layout's own without it.
+    static var letters: KeyboardLetterLayout {
+        argument(after: "--keyboard-letters").flatMap(KeyboardLetterLayout.init(rawValue:)) ?? layout.defaultLetterLayout
+    }
+
+    static var nineKey: Bool { layout == .chinese && letters == .t9 }
+
     static var accentKey: String {
         argument(after: "--accent-key") ?? "e"
     }
@@ -231,6 +238,12 @@ struct FullKeyboardSnapshotStage: View {
             case "accents": "한"
             default: "10분 늦어요. "
             }
+        case .chinese:
+            return switch state {
+            case "typing": "nihao"
+            case "t9": ""
+            default: ""
+            }
         case .english:
             break
         }
@@ -271,7 +284,10 @@ struct FullKeyboardSnapshotStage: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
             FullKeyboardFixture(state: state, draft: draft, darkKeyboard: darkApp || darkField)
-                .frame(height: KeyboardLayout.height(for: .portrait, numberRow: FullKeyboardSettings().numberRow)
+                .frame(height: KeyboardLayout.height(
+                    for: .portrait, innerWidth: UIScreen.main.bounds.width,
+                    numberRow: FullKeyboardSettings().numberRow, nineKey: Self.nineKey
+                )
                     + (state == "emoji-search" ? KeyboardMetrics.for(.portrait).stripHeight : 0)
                     // `--short-by 20`: a view shorter than the keyboard asks for, as iOS gives in Spotlight.
                     - (Self.argument(after: "--short-by").flatMap(Double.init).map { CGFloat($0) } ?? 0))
@@ -361,8 +377,7 @@ private struct FullKeyboardFixture: UIViewRepresentable {
             view.hexPlacementOverride = HexKeyPlacement(rawValue: args[p + 1])
         }
         view.languageOverride = FullKeyboardSnapshotStage.layout
-        view.letterLayoutOverride = FullKeyboardSnapshotStage.argument(after: "--keyboard-letters")
-            .flatMap(KeyboardLetterLayout.init(rawValue:)) ?? FullKeyboardSnapshotStage.layout.defaultLetterLayout
+        view.letterLayoutOverride = FullKeyboardSnapshotStage.letters
         view.appearanceOverride = darkKeyboard
         view.orientationOverride = .portrait
         view.drawsBackdrop = true
@@ -408,6 +423,14 @@ private struct FullKeyboardFixture: UIViewRepresentable {
                 view.engine.touchEnded(id: 902, at: center(of: .shift, in: view))
                 view.engine.touchBegan(id: 903, at: center(of: .shift, in: view))
                 view.engine.touchEnded(id: 903, at: center(of: .shift, in: view))
+            case "t9":
+                // Nine-key composing "nihao": digits in, candidates and pinyin options out.
+                for (index, digit) in "64426".enumerated() {
+                    let kind = KeyKind.character(String(digit))
+                    let point = center(of: kind, in: view)
+                    view.engine.touchBegan(id: 930 + index, at: point)
+                    view.engine.touchEnded(id: 930 + index, at: point)
+                }
             case "inserted":
                 view.didInsertDictation("should be home by 7:30. Start without me.")
             // The bar's other states, set on the strip directly: a revert, Paste, Paste dictation,

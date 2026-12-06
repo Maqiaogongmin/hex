@@ -175,6 +175,14 @@ struct ExperimentsSettingsPage: View {
             SettingsDivider()
 
             SettingsToggleRow(
+                title: String(localized: "Chinese keyboard (拼音)"),
+                detail: String(localized: "Adds 中文, typing pinyin and choosing characters"),
+                isOn: keyboardBinding(\.chineseKeyboard)
+            )
+
+            SettingsDivider()
+
+            SettingsToggleRow(
                 title: String(localized: "Swipe typing in more languages"),
                 detail: String(localized: "French and Polish, and German with German spatial autocorrect"),
                 isOn: keyboardBinding(\.swipeMoreLanguages)

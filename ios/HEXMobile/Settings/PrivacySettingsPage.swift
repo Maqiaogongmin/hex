@@ -23,10 +23,11 @@ struct PrivacySettingsPage: View {
 
             SettingsCard {
                 // Not only for the full keyboard: it also learns from dictations the
-                // dictation bar inserts. On until turned off (`TypingJournalSettings`).
+                // dictation bar inserts, and from the pinyin words the Chinese keyboard
+                // picks (`ChineseLearningSettings`, the same switch). On until turned off.
                 SettingsToggleRow(
                     title: String(localized: "Learn how I type"),
-                    detail: String(localized: "Learns on this iPhone from your taps and the words you fix in Hex"),
+                    detail: String(localized: "Learns on this iPhone from your taps and the words you choose or fix in Hex"),
                     isOn: $learnTyping
                 )
 

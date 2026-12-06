@@ -1,0 +1,29 @@
+schema:
+  schema_id: hex
+  name: 拼音
+  version: "1"
+engine:
+  processors: [speller, selector, navigator, express_editor]
+  segmentors: [abc_segmentor, fallback_segmentor]
+  translators: [script_translator]
+  filters: [uniquifier]
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+  initials: zyxwvutsrqponmlkjihgfedcba
+  delimiter: " '"
+  algebra:
+    # Google's list spells 女 nv, 绿 lv, 略 lue, 虐 nue; add the common lve/nve aliases.
+    - derive/^([nl])v$/$1ve/
+    - derive/^([nl])ue$/$1ve/
+    - derive/^([nl])ue$/$1v/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+translator:
+  dictionary: hex
+  prism: hex
+  enable_word_completion: true
+  # Learn how I type keeps the pinyin words you pick in the Rime user dictionary.
+  enable_user_dict: true
+  spelling_hints: 100
+menu:
+  page_size: 5

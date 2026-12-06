@@ -399,6 +399,9 @@ extension FullKeyboardEngineTests {
         for language in KeyboardLanguage.allCases {
             let view = FullKeyboardView(model: KeyboardViewModel(), target: FixtureTextTarget())
             view.languageOverride = language
+            // The test presses QWERTY letters: keep Chinese on its 26 keys whatever the device's
+            // saved layout is (a nine-key Chinese keyboard has no 'a').
+            if language == .chinese { view.letterLayoutOverride = .qwerty }
             view.frame = CGRect(x: 0, y: 0, width: 393, height: 262)
             view.layoutIfNeeded()
             var asked = 0
@@ -410,7 +413,9 @@ extension FullKeyboardEngineTests {
             // е (Ukrainian's ʼ, its only key with long-press options); Greek its α and ε; Korean
             // its ㅂ (Hangul holds nothing).
             let first = language == .korean ? "ㅂ" : language == .greek ? "α" : language.isLatin ? "a" : "а"
-            for (id, kind) in [KeyKind.character(first), .space, .delete].enumerated() {
+            // Chinese types pinyin letters on the same QWERTY rows as English.
+            let firstKey = language == .chinese ? "a" : first
+            for (id, kind) in [KeyKind.character(firstKey), .space, .delete].enumerated() {
                 let key = view.engine.layout.key(kind)!
                 let sample = TypingLogTouchSample(point: CGPoint(x: key.frame.midX, y: key.frame.midY), timestamp: 0)
                 view.plane.began(id: id + 10, sample: sample)
@@ -432,10 +437,11 @@ extension FullKeyboardEngineTests {
             counts[language] = asked
         }
         XCTAssertGreaterThanOrEqual(counts[.english] ?? 0, 4, "three keys and an accent step")
-        for language in KeyboardLanguage.allCases where language != .korean {
+        for language in KeyboardLanguage.allCases where language != .korean && language != .chinese {
             XCTAssertEqual(counts[language], counts[.english], "\(language.rawValue) haptics")
         }
         XCTAssertEqual(counts[.korean] ?? 0, 3, "three keys, and no held accents")
+        XCTAssertEqual(counts[.chinese] ?? 0, 3, "three keys, and no held accents")
     }
 
     /// TestFlight: "Cannot hear the iOS typing sound when using your keyboard." Every key asks

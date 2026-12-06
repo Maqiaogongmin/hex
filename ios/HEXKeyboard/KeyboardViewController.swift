@@ -137,11 +137,19 @@ final class KeyboardViewController: UIInputViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        hasDictationKey = true
         reportFullAccess(force: true)
         // Before any typing log starts: the keyboard may update before Hex is opened.
         TypingLogSettings().turnOffOnce()
         KeyboardLocalDictation.allowHapticsWhileRecording()
         _ = Self.hostLeaveObserver
+        ChineseLearningSettings.forwardResets()
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(chineseLearningResetRequested),
+            name: ChineseLearningSettings.resetNotification,
+            object: nil
+        )
         configureView()
         syncFromBridge(animated: false)
     }
@@ -156,12 +164,30 @@ final class KeyboardViewController: UIInputViewController {
         dictationEdits.finish(nil)
         mountSurface()
         fullKeyboard?.prepareForField()
+        applyChineseLearningResetIfNeeded()
         isShown = true
         Self.onScreen.appeared(keyboardID, in: currentDocument)
         updateBackdrop()
         beginTypingLogSession(trigger: "appear")
         syncFromBridge(animated: false)
         schedulePoll(force: true)
+    }
+
+    /// Delete what Hex learned ran in the app: this process owns the Rime user dictionary, so
+    /// clear it here before the next composition.
+    @objc private func chineseLearningResetRequested() {
+        applyChineseLearningResetIfNeeded()
+    }
+
+    private func applyChineseLearningResetIfNeeded() {
+        let settings = ChineseLearningSettings()
+        guard settings.needsReset else { return }
+        if let engine = fullKeyboard?.engine {
+            engine.applyChineseLearningResetIfNeeded()
+        } else {
+            PinyinEngine.clearStoredLearning()
+            settings.markResetApplied()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -259,6 +285,8 @@ final class KeyboardViewController: UIInputViewController {
         launchWork.forEach { $0.cancel() }
         launchWork = []
         viewModel.dismissDictationBlock()
+        // Hiding the keyboard drops a pinyin composition; its letters never reached the host.
+        fullKeyboard?.engine.discardChineseComposition()
         fullKeyboard?.engine.commitHangulComposition()
         fullKeyboard?.tearDownKeyHaptics()
         barCoreHaptics?.tearDown()
@@ -362,6 +390,7 @@ final class KeyboardViewController: UIInputViewController {
     override func selectionDidChange(_ textInput: UITextInput?) {
         super.selectionDidChange(textInput)
         fullKeyboard?.engine.commitHangulIfHostMoved()
+        fullKeyboard?.engine.chineseHostSelectionChanged()
     }
 
     // MARK: - Record typing logs
@@ -858,6 +887,7 @@ final class KeyboardViewController: UIInputViewController {
             }
             keyboard.onReturnKey = { [weak self] in self?.returnKeyWillInsert() }
             fullKeyboard = keyboard
+            applyChineseLearningResetIfNeeded()
             mounted = keyboard
             applyHeight(keyboard.preferredHeight)
         } else {

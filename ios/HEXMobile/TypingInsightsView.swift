@@ -5,6 +5,7 @@ struct TypingInsightsView: View {
     @State private var snapshot = TypingJournalSnapshot()
     @State private var disabledFixes: Set<String> = []
     @State private var confirmingDelete = false
+    @State private var chineseLearning = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -60,11 +61,12 @@ struct TypingInsightsView: View {
                 Text("Delete what Hex learned")
                     .font(.subheadline.weight(.medium))
             }
-            .disabled(snapshot.isEmpty && disabledFixes.isEmpty)
+            .disabled(snapshot.isEmpty && disabledFixes.isEmpty && !chineseLearning)
             .confirmationDialog("Delete what Hex learned?", isPresented: $confirmingDelete) {
                 Button("Delete", role: .destructive) {
                     TypingJournal.delete()
                     AdaptiveTouchSettings().requestReset()
+                    ChineseLearningSettings().requestReset()
                     reload()
                 }
             }
@@ -74,7 +76,9 @@ struct TypingInsightsView: View {
 
     private var summary: String {
         if snapshot.isEmpty {
-            return String(localized: "Nothing learned yet")
+            return chineseLearning
+                ? String(localized: "Pinyin words you pick are learned in the Hex keyboard")
+                : String(localized: "Nothing learned yet")
         }
         let taps = snapshot.tapCount
         let fixes = snapshot.corrections.filter(\.teaches).count
@@ -160,6 +164,8 @@ struct TypingInsightsView: View {
             .containerURL(forSecurityApplicationGroupIdentifier: KeyboardBridge.appGroup)?
             .appendingPathComponent(TypingJournal.fileName))
         disabledFixes = TypingJournalSettings().disabledDictationFixes
+        let chinese = ChineseLearningSettings()
+        chineseLearning = chinese.isEnabled || chinese.hasStoredUserDictionary
     }
 
     private func section<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {

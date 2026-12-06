@@ -1,0 +1,42 @@
+__build_info:
+  rime_version: 1.18.0
+  timestamps:
+    default: 1796537079
+    default.custom: 0
+    hex.custom: 0
+    hex.schema: 1796537079
+engine:
+  filters:
+    - uniquifier
+  processors:
+    - speller
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - abc_segmentor
+    - fallback_segmentor
+  translators:
+    - script_translator
+menu:
+  page_size: 5
+schema:
+  name: "拼音"
+  schema_id: hex
+  version: 1
+speller:
+  algebra:
+    - "derive/^([nl])v$/$1ve/"
+    - "derive/^([nl])ue$/$1ve/"
+    - "derive/^([nl])ue$/$1v/"
+    - "abbrev/^([a-z]).+$/$1/"
+    - "abbrev/^([zcs]h).+$/$1/"
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+  delimiter: " '"
+  initials: zyxwvutsrqponmlkjihgfedcba
+translator:
+  dictionary: hex
+  enable_user_dict: true
+  enable_word_completion: true
+  prism: hex
+  spelling_hints: 100

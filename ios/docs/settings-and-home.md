@@ -73,7 +73,7 @@ each page's title lined up with its cards' leading edge. An iPhone (compact widt
   Send feedback sends and when (only in a build with a report key).
 - **Labs**, in four groups: **Dictation**: Two-language dictation, Voice isolation and Clean up with Apple Intelligence;
   **Languages**: Hinglish (Hindi in Latin letters), Greeklish (Greek in Latin letters),
-  Korean keyboard (두벌식), Swipe typing in more languages and German spatial autocorrect
+  Korean keyboard (두벌식), Chinese keyboard (拼音), Swipe typing in more languages and German spatial autocorrect
   (greyed, its value kept, unless Autocorrect and Spatial autocorrect are on); **Keyboard
   layout**: Comma and period keys, Dvorak punctuation keys, Quick accents, ABC under the
   emoji key, Key colors (its Color menu below the switch while it's on) and Join the

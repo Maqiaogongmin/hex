@@ -69,3 +69,20 @@ Polish's three entries show while the keyboard bundles `pl.hextm`
   Prywata, Włodzimierz Macewicz, Marcin Miłkowski; © 2007–2018 Zygmunt Saloni, Włodzimierz
   Gruszczyński, Marcin Woliński, Robert Wołosz, Danuta Skowrońska; © 2011–2018 Institute of
   Computer Science, Polish Academy of Sciences.
+
+Chinese's entries show while the keyboard bundles its Rime data (`RimeData/`):
+
+- **Rime (librime):** the Chinese keyboard composes pinyin with librime 1.18.0 from
+  [ghostflyby/librime-xcframework](https://github.com/ghostflyby/librime-xcframework), BSD
+  3-Clause. The wrapper's license, the upstream librime notice and the full notices for the
+  statically linked dependencies are in [`ChineseIME-LICENSES/`](../ChineseIME-LICENSES/)
+  (`librime-third-party-notices.zip`).
+- **Google Pinyin word list:** the 65,105-entry dictionary comes from
+  [pkg-ime/libgooglepinyin](https://github.com/pkg-ime/libgooglepinyin)'s
+  `rawdict_utf16_65105_freq.txt`, copyright 2008-2011 The Android Open Source Project and
+  Weng Xuetian, Apache License 2.0. Hex converts the UTF-16 list into a Rime dictionary;
+  the script and SHA-256 are in `scripts/build-chinese-ime-data.py`.
+- **VoiceKey:** `PinyinEngine`, `PinyinSession` and the nine-key helpers are adapted from
+  [J3n5en/voicekey](https://github.com/J3n5en/voicekey), copyright 2026 VoiceKey
+  contributors, Apache License 2.0. The full license text is in
+  [`ChineseIME-LICENSES/voicekey-LICENSE.txt`](../ChineseIME-LICENSES/voicekey-LICENSE.txt).
