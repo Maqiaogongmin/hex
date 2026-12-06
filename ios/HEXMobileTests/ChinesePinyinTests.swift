@@ -338,10 +338,26 @@ final class ChinesePinyinTests: XCTestCase {
 
     func testNineKeyOneCommitsThenTypesPunctuationAndSeparatorSplits() {
         let (target, engine) = nineKeyEngine()
-        type("64", into: engine)
+        type("94", into: engine)
         tap(engine, .chineseSeparator)
         XCTAssertTrue(engine.isChineseComposing, "分隔 splits the syllable, not the host")
         XCTAssertEqual(target.text, "")
+        XCTAssertTrue(engine.chinese.preedit.hasSuffix("'"), "分隔 must show a visible syllable separator: got \(engine.chinese.preedit)")
+        type("26", into: engine)
+        XCTAssertTrue(engine.chinese.preedit.contains("'"), "preedit keeps the explicit separator: got \(engine.chinese.preedit)")
+        let splitCandidates = engine.chinese.candidates(from: 0, limit: 10).map(\.text)
+        XCTAssertTrue(splitCandidates.contains("西安"), "94'26 should yield 西安, got \(splitCandidates)")
+
+        // Delete removes the second syllable and then the separator cleanly.
+        tap(engine, .delete)
+        tap(engine, .delete)
+        XCTAssertTrue(engine.chinese.preedit.hasSuffix("'"))
+        tap(engine, .delete)
+        XCTAssertFalse(engine.chinese.preedit.contains("'"))
+
+        engine.chinese.discard()
+        type("64", into: engine)
+        tap(engine, .chineseSeparator)
         type("426", into: engine)
         XCTAssertEqual(engine.chinese.candidates.first?.text, "你好")
 

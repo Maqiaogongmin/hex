@@ -43,6 +43,7 @@ final class PinyinSession {
     private(set) var pinyinOptions: [String] = []
     /// The open part's pinyin: picked syllables and the rest guessed from the first candidate.
     private(set) var preedit: (picked: [String], guess: [String]) = ([], [])
+    private var t9OpenPreedit = ""
     private var openStart = 0
 
     var isComposing: Bool { !input.isEmpty }
@@ -59,8 +60,9 @@ final class PinyinSession {
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .split(separator: " ")
             .map(String.init)
-        parts.append(contentsOf: preedit.picked)
-        parts.append(contentsOf: preedit.guess)
+        if !t9OpenPreedit.isEmpty {
+            parts.append(t9OpenPreedit)
+        }
         let text = parts.filter { !$0.isEmpty }.joined(separator: " ")
         // A candidate with no reading leaves the open digits: show them rather than nothing.
         return text.isEmpty ? String(Array(input)[openStart...]) : text
@@ -236,6 +238,7 @@ final class PinyinSession {
         isLastPage = true
         openStart = 0
         preedit = ([], [])
+        t9OpenPreedit = ""
         var context = RimeContext()
         context.data_size = Int32(MemoryLayout<RimeContext>.size - MemoryLayout<Int32>.size)
         if !input.isEmpty, api.get_context(session, &context) {
@@ -259,29 +262,44 @@ final class PinyinSession {
         }
         pinyinOptions = layout == .t9 ? firstDigitRun().map { T9.options(String(Array(input)[$0])) } ?? [] : []
         if !input.isEmpty {
-            preedit = layout == .t9
-                ? t9Preedit()
-                : ([], pending.split { $0 == " " || $0 == "'" }.map(String.init))
+            if layout == .t9 {
+                let built = t9Preedit()
+                preedit = (built.picked, built.guess)
+                t9OpenPreedit = built.display
+            } else {
+                preedit = ([], pending.split { $0 == " " || $0 == "'" }.map(String.init))
+            }
         }
         return committed
     }
 
-    private func t9Preedit() -> (picked: [String], guess: [String]) {
+    private func t9Preedit() -> (picked: [String], guess: [String], display: String) {
         var syllables = (candidates.first?.comment ?? "").split(separator: " ").map(String.init)[...]
         var picked: [String] = []
         var guess: [String] = []
+        var display = ""
         for token in T9Token.parse(String(Array(input)[openStart...])) {
             switch token {
             case .pick(let pinyin):
                 picked.append(pinyin)
                 if syllables.first == pinyin { syllables.removeFirst() }
+                if !display.isEmpty, !display.hasSuffix("'") { display.append(" ") }
+                display.append(pinyin)
             case .digits(let digits):
-                guess += T9.spell(digits, &syllables)
+                let spelled = T9.spell(digits, &syllables)
+                guess += spelled
+                let chunk = spelled.joined(separator: " ")
+                if !chunk.isEmpty {
+                    if !display.isEmpty, !display.hasSuffix("'") { display.append(" ") }
+                    display.append(chunk)
+                }
             case .separator:
-                break
+                if !display.isEmpty, !display.hasSuffix("'") {
+                    display.append("'")
+                }
             }
         }
-        return (picked, guess)
+        return (picked, guess, display)
     }
 
     /// Aligns the open part with the end of the input by counting letters and digits backwards.
