@@ -237,6 +237,8 @@ final class FullKeyboardEngine {
     var onEmojiKey: (() -> Void)?
     /// Chinese nine-key's 选拼音: the keyboard opens its pinyin choices for the open digits.
     var onChinesePinyinOptions: (() -> Void)?
+    /// Chinese nine-key's ^_^ key while idle: the keyboard opens its emoticon picker.
+    var onChineseEmoticons: (() -> Void)?
     /// The iPad's hide-keyboard key was let go on.
     var onDismissKey: (() -> Void)?
     /// Called when a swipe along the space bar switches language: 1 for the next (a swipe
@@ -891,7 +893,11 @@ final class FullKeyboardEngine {
         case .dismiss:
             onDismissKey?()
         case .chineseSeparator:
-            separateChineseSyllable()
+            if isChineseComposing {
+                separateChineseSyllable()
+            } else {
+                onChineseEmoticons?()
+            }
         case .chinesePinyinOptions:
             if isChineseComposing { onChinesePinyinOptions?() }
         case .delete, .hex, .globe:

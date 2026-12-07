@@ -1121,4 +1121,93 @@ extension ChinesePinyinTests {
         XCTAssertEqual(session.displayPreedit, "米 hao")
         XCTAssertTrue(session.isComposing)
     }
+
+    func testNineKeySeparatorKeyOpensEmoticonsWhenIdleAndSeparatesWhenComposing() throws {
+        let target = FixtureTextTarget()
+        let view = FullKeyboardView(model: KeyboardViewModel(), target: target)
+        view.backgroundColor = FullKeyboardPalette(isDark: false).backdrop
+        view.languageOverride = .chinese
+        view.letterLayoutOverride = .t9
+        view.engine.chinese.userDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ChinesePinyinTests-\(UUID().uuidString)")
+        view.frame = CGRect(x: 0, y: 0, width: 440, height: 310)
+        view.layoutIfNeeded()
+
+        XCTAssertGreaterThanOrEqual(ChineseInputController.emoticons.count, 150)
+
+        let sepKey = try XCTUnwrap(view.engine.layout.key(.chineseSeparator))
+        let center = CGPoint(x: sepKey.frame.midX, y: sepKey.frame.midY)
+        view.engine.touchBegan(id: 1, at: center)
+        view.engine.touchEnded(id: 1, at: center)
+        view.layoutIfNeeded()
+
+        // First tap opens collapsed emoticon strip while keeping the key plane visible.
+        XCTAssertTrue(view.isChineseEmoticonsActive)
+        XCTAssertFalse(view.chineseBar.isHidden)
+        XCTAssertNil(view.chineseCandidatesPanel)
+        XCTAssertFalse(view.plane.isHidden)
+        XCTAssertTrue(view.stripView.isHidden)
+
+        // Expanding via chevron opens the grid panel aligned with the candidate row (no Hex overlap).
+        let expandButton = try XCTUnwrap(
+            view.chineseBar.viewWithAccessibilityIdentifier("chinese-expand-candidates") as? UIButton
+        )
+        expandButton.sendActions(for: .touchUpInside)
+        view.layoutIfNeeded()
+
+        let panel = try XCTUnwrap(view.chineseCandidatesPanel)
+        XCTAssertTrue(view.plane.isHidden)
+        let hexFrame = view.hexKey.frame
+        let collapseButton = try XCTUnwrap(
+            panel.viewWithAccessibilityIdentifier("chinese-collapse-candidates") as? UIButton
+        )
+        let collapseInView = panel.convert(collapseButton.frame, to: view)
+        XCTAssertFalse(collapseInView.intersects(hexFrame), "collapse chevron must not overlap Hex key")
+        let firstGridButton = try XCTUnwrap(
+            panel.viewWithAccessibilityIdentifier("chinese-grid-candidate-0") as? UIButton
+        )
+        let firstGridInView = firstGridButton.convert(firstGridButton.bounds, to: view)
+        XCTAssertEqual(
+            firstGridInView.midY,
+            collapseInView.midY,
+            accuracy: 2,
+            "first row must align with collapse chevron; panel=\(panel.frame), scroll=\(panel.scrollView.frame), inset=\(panel.scrollView.adjustedContentInset), btn0=\(firstGridButton.frame)"
+        )
+        for idx in 0..<20 {
+            if let btn = panel.viewWithAccessibilityIdentifier("chinese-grid-candidate-\(idx)") as? UIButton,
+               !btn.isHidden {
+                let frameInView = btn.convert(btn.bounds, to: view)
+                XCTAssertFalse(frameInView.intersects(hexFrame), "emoticon \(idx) overlaps Hex key: \(frameInView) vs \(hexFrame)")
+            }
+        }
+
+        // Collapsing returns to the collapsed emoticon bar rather than exiting emoticons.
+        collapseButton.sendActions(for: .touchUpInside)
+        view.layoutIfNeeded()
+        XCTAssertTrue(view.isChineseEmoticonsActive)
+        XCTAssertNil(view.chineseCandidatesPanel)
+        XCTAssertFalse(view.chineseBar.isHidden)
+        XCTAssertFalse(view.plane.isHidden)
+
+        // Picking an emoticon commits it and closes emoticon mode.
+        let firstBarButton = try XCTUnwrap(
+            view.chineseBar.viewWithAccessibilityIdentifier("chinese-candidate-0") as? UIButton
+        )
+        XCTAssertEqual(firstBarButton.title(for: .normal), ChineseInputController.emoticons[0])
+        firstBarButton.sendActions(for: .touchUpInside)
+
+        XCTAssertEqual(target.text, ChineseInputController.emoticons[0])
+        XCTAssertFalse(view.isChineseEmoticonsActive)
+        XCTAssertTrue(view.chineseBar.isHidden)
+        XCTAssertNil(view.chineseCandidatesPanel)
+
+        // While composing, the same key acts as the syllable separator instead of opening emoticons.
+        view.engine.typeChinese("9")
+        view.engine.typeChinese("4")
+        view.engine.touchBegan(id: 2, at: center)
+        view.engine.touchEnded(id: 2, at: center)
+        XCTAssertFalse(view.isChineseEmoticonsActive)
+        XCTAssertNil(view.chineseCandidatesPanel)
+        XCTAssertTrue(view.engine.chinese.preedit.hasSuffix("'"))
+    }
 }

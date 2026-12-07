@@ -287,13 +287,16 @@ final class KeyboardKeyPlaneView: UIView {
                 let lit = pressed.contains(key.kind)
                 context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
                 guard showGlyphs() else { continue }
-                let composing = engine.isChineseComposing
-                drawText(
-                    key.label,
-                    in: labelFrame,
-                    font: .systemFont(ofSize: 16, weight: .regular),
-                    color: composing ? palette.keyText : palette.keyText.withAlphaComponent(0.4)
-                )
+                if engine.isChineseComposing {
+                    drawText(
+                        key.label,
+                        in: labelFrame,
+                        font: .systemFont(ofSize: 16, weight: .regular),
+                        color: palette.keyText
+                    )
+                } else {
+                    drawEmoticonFace(in: labelFrame, context: context)
+                }
             case .chinesePinyinOptions:
                 let lit = pressed.contains(key.kind)
                 context.fillKeycap(frame, fill: lit ? palette.functionHeldFill : palette.keyFill, shadow: palette.keyShadow, radius: radius)
@@ -485,6 +488,31 @@ final class KeyboardKeyPlaneView: UIView {
         context.setFillColor(palette.keysAreDark ? ink : keyFill.cgColor)
         context.addPath(band)
         context.fillPath()
+        context.restoreGState()
+    }
+
+    private func drawEmoticonFace(in frame: CGRect, context: CGContext) {
+        context.saveGState()
+        context.translateBy(x: frame.midX, y: frame.midY)
+        context.setStrokeColor(palette.keyText.cgColor)
+        context.setLineWidth(1.85)
+        context.setLineCap(.round)
+        context.setLineJoin(.round)
+
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: -6.4, y: -0.9))
+        path.addLine(to: CGPoint(x: -3.6, y: -5.4))
+        path.addLine(to: CGPoint(x: -0.8, y: -0.9))
+
+        path.move(to: CGPoint(x: 0.8, y: -0.9))
+        path.addLine(to: CGPoint(x: 3.6, y: -5.4))
+        path.addLine(to: CGPoint(x: 6.4, y: -0.9))
+
+        path.move(to: CGPoint(x: -3.4, y: 5.0))
+        path.addLine(to: CGPoint(x: 3.4, y: 5.0))
+
+        context.addPath(path)
+        context.strokePath()
         context.restoreGState()
     }
 

@@ -6,6 +6,7 @@ final class CandidateScrollView: UIScrollView {
         super.init(frame: frame)
         canCancelContentTouches = true
         delaysContentTouches = false
+        contentInsetAdjustmentBehavior = .never
     }
 
     @available(*, unavailable)
@@ -219,7 +220,9 @@ final class ChineseCandidateBarView: UIView, UIScrollViewDelegate, UIGestureReco
         expandButton.isHidden = !showsExpand
         let trailing = showsExpand ? expandWidth : 0
         if compact {
-            let leading = min(bounds.width * 0.55, preeditLabel.intrinsicContentSize.width + 34)
+            let leading = (preeditLabel.text ?? "").isEmpty
+                ? 0
+                : min(bounds.width * 0.55, preeditLabel.intrinsicContentSize.width + 34)
             optionsScroll.frame = CGRect(x: 0, y: 0, width: leading, height: bounds.height)
             scrollView.frame = CGRect(x: leading, y: 0, width: max(0, bounds.width - leading - trailing), height: bounds.height)
         } else {
@@ -629,7 +632,7 @@ final class ChineseCandidatePanelView: UIView, UIScrollViewDelegate {
     private let rowHeight: CGFloat = 44
     private var collapseWidth: CGFloat { ChineseCandidateBarView.expandButtonWidth }
     private let sideInset: CGFloat = 12
-    private let itemSpacing: CGFloat = 16
+    private let itemSpacing: CGFloat = 14
 
     override init(frame: CGRect) {
         super.init(frame: frame)

@@ -167,6 +167,13 @@ extension FullKeyboardEngine {
         onChange?()
     }
 
+    func commitChineseEmoticon(_ emoticon: String) {
+        guard !emoticon.isEmpty else { return }
+        if chinese.isComposing { _ = commitChineseComposition() }
+        writeChinese(emoticon, source: "chinese_emoticon")
+        onChange?()
+    }
+
     func pickChinesePinyin(_ pinyin: String) {
         chinese.pickPinyin(pinyin)
         onChange?()

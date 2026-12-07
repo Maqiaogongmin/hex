@@ -37,6 +37,7 @@ final class FullKeyboardView: UIView {
     /// The pinyin candidates while Chinese is composing; it takes the strip's place.
     let chineseBar = ChineseCandidateBarView()
     private(set) var chineseCandidatesPanel: ChineseCandidatePanelView?
+    private(set) var isChineseEmoticonsActive = false
     private var chineseCandidatesLoaded = 0
     private var chineseCandidatesExhausted = false
     private var chineseBarCandidatesLoaded = 0
@@ -47,6 +48,7 @@ final class FullKeyboardView: UIView {
         let error: String?
         let showsEmoji: Bool
         let isTwoLine: Bool
+        let isEmoticons: Bool
     }
     private var lastChineseBarSignature: ChineseBarSignature?
     /// The strip hid for the Chinese bar, and whether the bar owns it now.
@@ -257,7 +259,14 @@ final class FullKeyboardView: UIView {
         chineseBar.onSelect = { [weak self] index in
             guard let self else { return }
             self.keyFeedback()
-            _ = self.engine.selectChineseCandidate(absolute: index)
+            if self.isChineseEmoticonsActive {
+                let emoticons = ChineseInputController.emoticons
+                guard emoticons.indices.contains(index) else { return }
+                self.engine.commitChineseEmoticon(emoticons[index])
+                self.setChineseEmoticonsActive(false)
+            } else {
+                _ = self.engine.selectChineseCandidate(absolute: index)
+            }
         }
         chineseBar.onSelectEmoji = { [weak self] emoji in
             guard let self else { return }
@@ -287,6 +296,11 @@ final class FullKeyboardView: UIView {
             self.keyFeedback()
             self.setChineseCandidatesExpanded(false)
             self.chineseBar.togglePinyinOptions()
+        }
+        engine.onChineseEmoticons = { [weak self] in
+            guard let self else { return }
+            self.keyFeedback()
+            self.setChineseEmoticonsActive(!self.isChineseEmoticonsActive)
         }
 
         globeButton.accessibilityLabel = String(localized: "Next keyboard")
@@ -1110,8 +1124,16 @@ final class FullKeyboardView: UIView {
         let selection = engine.selectionPresentation
         let composing = engine.isChineseComposing
             && selection == nil && emojiPanel == nil && !showsRecording
+        let emoticonsActive = isChineseEmoticonsActive
+            && engine.language == .chinese
+            && engine.layerState.layer == .letters
+            && !engine.isChineseComposing
+            && selection == nil && emojiPanel == nil && !showsRecording
+        if isChineseEmoticonsActive && !emoticonsActive {
+            isChineseEmoticonsActive = false
+        }
         let error = engine.language == .chinese ? engine.chinese.errorDescription : nil
-        let shows = composing || (error != nil && selection == nil && emojiPanel == nil && !showsRecording)
+        let shows = composing || emoticonsActive || (error != nil && selection == nil && emojiPanel == nil && !showsRecording)
         if shows != chineseTookStrip {
             chineseTookStrip = shows
             if shows {
@@ -1133,14 +1155,28 @@ final class FullKeyboardView: UIView {
         }
         let signature = ChineseBarSignature(
             stateVersion: engine.chinese.stateVersion,
-            error: error,
-            showsEmoji: showsEmojiSuggestions && emojiPanel == nil && !routedTarget.isSearching && allowsEmojiShortcodes,
-            isTwoLine: engine.layout.metrics.nineKeyBar
+            error: emoticonsActive ? nil : error,
+            showsEmoji: !emoticonsActive && showsEmojiSuggestions && emojiPanel == nil && !routedTarget.isSearching && allowsEmojiShortcodes,
+            isTwoLine: engine.layout.metrics.nineKeyBar,
+            isEmoticons: emoticonsActive
         )
         guard signature != lastChineseBarSignature else { return }
         lastChineseBarSignature = signature
         if engine.isChineseNineKey { refreshSpaceLabel() }
-        if let error {
+        if emoticonsActive {
+            let emoticons = ChineseInputController.emoticons
+            chineseBarCandidatesLoaded = emoticons.count
+            chineseBarCandidatesExhausted = true
+            chineseBar.reload(
+                preedit: "",
+                candidates: emoticons,
+                pinyinOptions: [],
+                emojiSuggestions: []
+            )
+            if chineseCandidatesPanel != nil {
+                reloadExpandedChineseCandidates(reset: true)
+            }
+        } else if let error {
             setChineseCandidatesExpanded(false)
             chineseBar.reload(preedit: error, candidates: [])
         } else {
@@ -1166,7 +1202,7 @@ final class FullKeyboardView: UIView {
     }
 
     private func loadMoreChineseBarCandidates() {
-        guard !chineseBarCandidatesExhausted, engine.isChineseComposing else { return }
+        guard !chineseBarCandidatesExhausted, engine.isChineseComposing, !isChineseEmoticonsActive else { return }
         let batch = 24
         let more = engine.chinese.candidates(from: chineseBarCandidatesLoaded, limit: batch).map(\.text)
         if more.isEmpty {
@@ -1179,10 +1215,26 @@ final class FullKeyboardView: UIView {
         chineseBar.append(candidates: more, startingAt: start)
     }
 
+    func setChineseEmoticonsActive(_ active: Bool) {
+        if active {
+            guard engine.language == .chinese, engine.layerState.layer == .letters,
+                  !engine.isChineseComposing, emojiPanel == nil, !showsRecording,
+                  engine.selectionPresentation == nil else { return }
+            guard !isChineseEmoticonsActive else { return }
+            isChineseEmoticonsActive = true
+            refreshChineseBar()
+        } else {
+            guard isChineseEmoticonsActive else { return }
+            isChineseEmoticonsActive = false
+            setChineseCandidatesExpanded(false)
+            refreshChineseBar()
+        }
+    }
+
     func setChineseCandidatesExpanded(_ expanded: Bool) {
         let shouldAnimate = window != nil && !UIAccessibility.isReduceMotionEnabled
         if expanded {
-            guard chineseCandidatesPanel == nil, engine.isChineseComposing else { return }
+            guard chineseCandidatesPanel == nil, engine.isChineseComposing || isChineseEmoticonsActive else { return }
             subviews.compactMap { $0 as? ChineseCandidatePanelView }.forEach { $0.removeFromSuperview() }
             chineseBar.closePinyinOptions()
             let panel = ChineseCandidatePanelView()
@@ -1190,7 +1242,14 @@ final class FullKeyboardView: UIView {
             panel.onSelect = { [weak self] index in
                 guard let self else { return }
                 self.keyFeedback()
-                _ = self.engine.selectChineseCandidate(absolute: index)
+                if self.isChineseEmoticonsActive {
+                    let emoticons = ChineseInputController.emoticons
+                    guard emoticons.indices.contains(index) else { return }
+                    self.engine.commitChineseEmoticon(emoticons[index])
+                    self.setChineseEmoticonsActive(false)
+                } else {
+                    _ = self.engine.selectChineseCandidate(absolute: index)
+                }
             }
             panel.onCollapse = { [weak self] in
                 guard let self else { return }
@@ -1251,6 +1310,13 @@ final class FullKeyboardView: UIView {
 
     private func reloadExpandedChineseCandidates(reset: Bool) {
         guard let panel = chineseCandidatesPanel else { return }
+        if isChineseEmoticonsActive {
+            let emoticons = ChineseInputController.emoticons
+            chineseCandidatesLoaded = emoticons.count
+            chineseCandidatesExhausted = true
+            panel.reload(candidates: emoticons, resetScroll: reset)
+            return
+        }
         let batch = 60
         let list = engine.chinese.candidates(from: 0, limit: batch).map(\.text)
         chineseCandidatesLoaded = list.count
@@ -1259,7 +1325,7 @@ final class FullKeyboardView: UIView {
     }
 
     private func loadMoreExpandedChineseCandidates() {
-        guard let panel = chineseCandidatesPanel, !chineseCandidatesExhausted else { return }
+        guard let panel = chineseCandidatesPanel, !chineseCandidatesExhausted, !isChineseEmoticonsActive else { return }
         let batch = 60
         let more = engine.chinese.candidates(from: chineseCandidatesLoaded, limit: batch).map(\.text)
         if more.isEmpty {
